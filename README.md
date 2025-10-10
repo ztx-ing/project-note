@@ -1,3 +1,31 @@
-# doc_recognition
+# rag
 
-技术解析协议&图纸识别仓库，for凯众项目
+rag learning 代码仓库
+
+## 快速开始
+
+1. 安装rag conda环境
+   ```bash
+      conda create -n doc_recognition python==3.10.0
+      source activate doc_recognition
+   ```
+
+2. 安装项目依赖
+
+   ```bash
+      pip install -r requirements.txt
+   ```
+
+## 配置
+
+1. 修改config.py相关内容，mac可如下配置, windows请自行配置
+   ```shell
+      # 地址
+      export iam_url='https://iam-test.digiwincloud.com.cn'
+      # IAM配置    
+      export iam_token_analyze='/api/iam/v2/identity/token/analyze'
+      export app_token='eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpZCI6IktNTyIsImluc2lkZSI6ZmFsc2UsInNpZCI6NDE0OTY0Mjg1NzUxODcyfQ.I5o36L7rqOMRQuT8gFHs-uq4vqVwJER1FSQyymGNVSU'
+      export app_secret='/D2JlU0eCgcjKNWPuU2E8RrSyLI4fNeynfHvbwzb9nU='
+   ```
+
+
