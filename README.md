@@ -1,10 +1,10 @@
 # rag
 
-rag learning 代码仓库
+图纸识别&技术协议识别-代码仓库
 
 ## 快速开始
 
-1. 安装rag conda环境
+1. 安装doc_recognition conda环境
    ```bash
       conda create -n doc_recognition python==3.10.0
       source activate doc_recognition
