@@ -18,14 +18,14 @@
 
 ## 配置
 
-1. 修改config.py相关内容，mac可如下配置, windows请自行配置
+1. 修改config.py相关内容，mac可如下配置, windows请自行配置。app_token和app_secret为indepthAI的授权信息
    ```shell
       # 地址
       export iam_url='https://iam-test.digiwincloud.com.cn'
       # IAM配置    
       export iam_token_analyze='/api/iam/v2/identity/token/analyze'
-      export app_token='eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpZCI6IktNTyIsImluc2lkZSI6ZmFsc2UsInNpZCI6NDE0OTY0Mjg1NzUxODcyfQ.I5o36L7rqOMRQuT8gFHs-uq4vqVwJER1FSQyymGNVSU'
-      export app_secret='/D2JlU0eCgcjKNWPuU2E8RrSyLI4fNeynfHvbwzb9nU='
+      export app_token='eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpZCI6ImthaS13aXMiLCJzaWQiOjB9.oEndATum-IdLywv_UGbqRziK7PY1TEMI_BY8wDy-CY8'
+      export app_secret='QBF4Cj8RaIHUBjUfJraW0V6QPn7HcBqfOvUzLZvulwA='
    ```
 
 
