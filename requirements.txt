@@ -74,4 +74,3 @@ rapidfuzz==3.9.7
 ultralytics==8.0.123
 onnxruntime==1.16.0
 paddlepaddle==2.4.2
-```
