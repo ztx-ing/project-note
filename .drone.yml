@@ -1,0 +1,39 @@
+kind: pipeline
+type: docker
+name: CI Process
+
+steps:
+  - name: 版本控制
+    image: registry.digiwincloud.com.cn/base/base_vc
+    commands:
+      - make branch=${DRONE_BRANCH} vc
+       
+  - name: 打包與推送 Docker Image
+    image: plugins/docker:20.10.14
+    settings:
+      username:
+        from_secret: dockerUsername
+      password:
+        from_secret: dockerPassword
+      repo: registry.digiwincloud.com.cn/teamcloud/doc_recognition
+      registry: registry.digiwincloud.com.cn
+      experimental: true
+    volumes:
+      - name: docker-socket
+        path: /var/run/docker.sock
+
+       
+  - name: 上傳版本
+    image: registry.digiwincloud.com.cn/base/base_vc
+    commands:
+      - make branch=${DRONE_BRANCH} to_git
+
+trigger:
+  branch:
+    - master
+  event:
+    - push    
+volumes:
+  - name: docker-socket
+    host:
+      path: /var/run/docker.sock  
