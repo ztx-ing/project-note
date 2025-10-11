@@ -9,26 +9,20 @@ import numpy as np
 from PIL import Image
 import fitz
 from flask import jsonify, Response
-from pdf2image import convert_from_bytes, pdfinfo_from_bytes
 from pathlib import Path
 import io
 import json
 import re  # [新增]
 from rapidfuzz import fuzz  # [新增：更靠谱的模糊匹配]
-# from paddleocr import PaddleOCR  # [新增：OCR]
-
-from web.llm.tools.yolo_detector import YOLODetector
-# from web.service.tools.PaddleOCR.paddleocr import PaddleOCR
+from paddleocr import PaddleOCR  # [新增：OCR]
 
 from web.util.font_util import FontLoader
 from web.util.image_util import draw_detections
 # 从项目根目录导入配置
 from config import dmc_username, dmc_pwdhash, dmc_url, yolo_url, kz_file_limit_size, kz_heartbeat_interval
-from config import api_key
+
 
 # 从项目导入所需的模块和配置
-# dmc_url="https://dmc-hw-test.digiwincloud.com.cn"
-from web.service.isv_image_ocr.dmc_util import DmcUtil
 from web.service.isv_image_ocr.gpt4o_pics import is_url
 from web.util.log_setting import setup_logging
 
@@ -191,12 +185,12 @@ class KZSectionToolingService:
             os.makedirs(self.output_dir, exist_ok=True)
 
         # ---------------- [新增] 初始化 OCR ----------------
-        # self.ocr = PaddleOCR(
-        #     use_angle_cls=True,
-        #     lang=self.config["ocr"].get("lang", "ch"),
-        #     use_gpu=self.config["ocr"].get("use_gpu", False),
-        #     det=True, rec=True, show_log=False
-        # )
+        self.ocr = PaddleOCR(
+            use_angle_cls=True,
+            lang=self.config["ocr"].get("lang", "ch"),
+            use_gpu=self.config["ocr"].get("use_gpu", False),
+            det=True, rec=True, show_log=False
+        )
         # 预编译忽略规则
         self._ignore_regexes = [re.compile(p) for p in self.config["control_table"]["ignore_patterns"]]
 
@@ -243,7 +237,7 @@ class KZSectionToolingService:
             pil_img = pil_img.resize((int(w*scale), int(h*scale)), Image.BICUBIC)
 
         img_np = np.array(pil_img)
-        # res = self.ocr.ocr(img_np, cls=True)
+        res = self.ocr.ocr(img_np, cls=True)
         res = None # 暂时禁用OCR
         items = res[0] if (res and res[0]) else []
         lines = [(self._normalize(it[1][0]), it[1][1]) for it in items]
