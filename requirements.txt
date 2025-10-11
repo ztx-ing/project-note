@@ -135,7 +135,7 @@ packaging==24.1
 paddle2onnx==2.0.0
 paddlefsl==1.1.0
 # Editable install with no version control (paddlemix==0.1.0)
--e /home/yipu/ppdocbee/PaddleMIX-develop
+#-e /home/yipu/ppdocbee/PaddleMIX-develop
 paddlenlp==3.0.0b3
 paddleocr==2.6.1.3
 paddlepaddle-gpu==2.6.2
