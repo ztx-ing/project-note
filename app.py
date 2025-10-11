@@ -72,6 +72,6 @@ def info():
 
 
 if __name__ == '__main__':
-    consumer_thread = threading.Thread(target=consume_messages, daemon=True)
+    consumer_thread = threading.Thread(daemon=True)
     consumer_thread.start()
     app.run(host='0.0.0.0', port=8087)
