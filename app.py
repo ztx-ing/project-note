@@ -10,12 +10,15 @@ from web.api.test.r_test import r_test
 from web.request.TenantTokenUtil import getToken, getRealAuthApp
 from web.request.iam_verify_service import VerifyIam
 from web.util.message import get_message
+# kz接口
+from kz_api.kz_tech_pdfparse.kz_tech import kz_tech
 
 app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
 CORS(app)
 app.register_blueprint(r_test, url_prefix='/api')
-
+app.register_blueprint(kz, url_prefix='/isv/v1/recognition')
+app.register_blueprint(kz_tech, url_prefix='/isv/v1/recognition')
 
 @app.before_request
 def before():
