@@ -10,6 +10,6 @@ EXPOSE 8087
 
 COPY . .
 
-RUN mkdir -p /rag/log && touch /rag/log/error.log && chmod +w /rag/log/error.log && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
+RUN mkdir -p /doc_recognition/log && touch /doc_recognition/log/error.log && chmod +w /doc_recognition/log/error.log && ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
 RUN pip install --no-cache-dir -r requirements.txt -i http://172.16.2.113:18080/repository/pypi-public/simple --trusted-host 172.16.2.113
 ENTRYPOINT ["gunicorn", "-c","gunicorn.py","wsgi:app" ,"-b", "0.0.0.0:8087"]
