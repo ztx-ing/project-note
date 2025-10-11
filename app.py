@@ -17,7 +17,6 @@ app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
 CORS(app)
 app.register_blueprint(r_test, url_prefix='/api')
-app.register_blueprint(kz, url_prefix='/isv/v1/recognition')
 app.register_blueprint(kz_tech, url_prefix='/isv/v1/recognition')
 
 @app.before_request

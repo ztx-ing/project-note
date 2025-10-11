@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import List
 from tqdm import tqdm
 import requests
-from app.api.tools.kz_tech_pdfparse.kz_dmc_service import DmcUtil
-from app.api.tools.kz_tech_pdfparse.ocr_api import VLChatManager
+from kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
+from kz_api.kz_tech_pdfparse.ocr_api import VLChatManager
 
-from app.util.log_setting.log_setting import setup_logging
+from util.log_setting.log_setting import setup_logging
 from config import (
     kz_parse_url as PARSE_URL,
     kz_img_temp_path as img_temp_path,

@@ -2,7 +2,7 @@
 import re
 from openai import OpenAI
 from config import kz_tech_model
-from app.util.log_setting.log_setting import setup_logging
+from util.log_setting.log_setting import setup_logging
 def encode_image(image_path):
     with open(image_path, "rb") as image_file:
         return base64.b64encode(image_file.read()).decode("utf-8")
