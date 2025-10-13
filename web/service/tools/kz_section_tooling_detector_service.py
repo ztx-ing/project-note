@@ -14,7 +14,8 @@ import io
 import json
 import re  # [新增]
 from rapidfuzz import fuzz  # [新增：更靠谱的模糊匹配]
-from paddleocr import PaddleOCR  # [新增：OCR]
+# from paddleocr import PaddleOCR  # [新增：OCR]
+from web.service.tools.PaddleOCR.paddleocr import PaddleOCR
 
 from web.util.font_util import FontLoader
 from web.util.image_util import draw_detections
