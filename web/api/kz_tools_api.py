@@ -8,6 +8,7 @@ from web.service.tools.kz_section_tooling_detector_service import KZSectionTooli
 import io
 
 from web.api.kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
+# from web.util.dmc_util import DmcUtil
 from web.util.log_setting import setup_logging
 
 from config import iam_url, iam_token_analyze, iam_app_token
