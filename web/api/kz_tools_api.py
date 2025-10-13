@@ -7,7 +7,7 @@ import requests
 from web.service.tools.kz_section_tooling_detector_service import KZSectionToolingService
 import io
 from web.util.log_setting import setup_logging
-from web.service.isv_image_ocr.dmc_util import DmcUtil
+
 from config import iam_url, iam_token_analyze, iam_app_token
 logger = setup_logging()
 kz = Blueprint('kz', __name__)

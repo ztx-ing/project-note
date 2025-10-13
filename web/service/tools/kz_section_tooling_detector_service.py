@@ -14,18 +14,15 @@ import io
 import json
 import re  # [新增]
 from rapidfuzz import fuzz  # [新增：更靠谱的模糊匹配]
-# from paddleocr import PaddleOCR  # [新增：OCR]
-from web.service.tools.PaddleOCR.paddleocr import PaddleOCR
-from web.util.dmc_util import DmcUtil
-
-from web.util.font_util import FontLoader
-from web.util.image_util import draw_detections
-# 从项目根目录导入配置
-from config import dmc_username, dmc_pwdhash, dmc_url, yolo_url, kz_file_limit_size, kz_heartbeat_interval
 
 
 # 从项目导入所需的模块和配置
-from web.service.isv_image_ocr.gpt4o_pics import is_url
+from web.service.tools.PaddleOCR.paddleocr import PaddleOCR
+from web.util.font_util import FontLoader
+from web.util.image_util import draw_detections
+from config import dmc_username, dmc_pwdhash, dmc_url, yolo_url, kz_file_limit_size, kz_heartbeat_interval
+from web.util.dmc_util import DmcUtil
+from web.util.gpt4o_pics import is_url
 from web.util.log_setting import setup_logging
 
 logger = setup_logging()

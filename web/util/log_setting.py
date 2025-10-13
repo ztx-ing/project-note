@@ -21,10 +21,5 @@ def setup_logging():
     # 将处理器添加到日志记录器中
     logger.addHandler(console_handler)
 
-    # 抑制第三方库的详细日志
-    logging.getLogger("openai").setLevel(logging.WARNING)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("urllib3").setLevel(logging.WARNING)
-    logging.getLogger("requests").setLevel(logging.WARNING)
     
     return logger
