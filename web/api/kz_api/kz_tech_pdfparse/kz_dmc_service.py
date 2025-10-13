@@ -55,7 +55,12 @@ class DmcUtil:
                 'fileInfo': (None, json.dumps(file_info), 'application/json')
             }
             headers = {'digi-middleware-auth-user': self.token}
+            from web.util.log_setting import setup_logging
+            logger = setup_logging()
+
             response = requests.post(url, headers=headers, files=files)
+
+            logger.info(f"url:{url},response:{response}")
             dmc_id = json.loads(response.text).get('data').get("id")
             return dmc_id
         except Exception as e:
