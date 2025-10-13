@@ -6,6 +6,8 @@ import base64
 import requests
 from web.service.tools.kz_section_tooling_detector_service import KZSectionToolingService
 import io
+
+from web.util.dmc_util import DmcUtil
 from web.util.log_setting import setup_logging
 
 from config import iam_url, iam_token_analyze, iam_app_token
