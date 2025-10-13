@@ -64,10 +64,8 @@ class DmcUtil:
                          "expireDate": (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d 00:00:00")}
 
             if isinstance(file_path, (str, bytes, os.PathLike)):
-                # 老用法：磁盘文件
                 file_tuple = (file_name, open(file_path, 'rb'))
             else:
-                # 新用法：BytesIO 等文件句柄
                 file_tuple = (file_name, file_path, 'image/png')
 
             files = {
