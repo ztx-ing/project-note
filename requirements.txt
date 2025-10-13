@@ -64,7 +64,7 @@ future==1.0.0
 gevent==24.2.1
 greenlet==3.0.3
 grpcio==1.47.5
-grpcio-tools==1.47.5
+grpcio-tools
 gunicorn==22.0.0
 h11==0.14.0
 h5py==3.12.1
@@ -122,7 +122,7 @@ netifaces==0.11.0
 networkx==3.4.2
 nibabel==5.3.2
 nipype==1.10.0
-note-seq==0.0.5
+note-seq
 numpy==1.26.4
 omegaconf==2.3.0
 onnx==1.17.0
