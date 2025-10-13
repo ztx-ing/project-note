@@ -206,7 +206,7 @@ ruamel.yaml.clib==0.2.14
 safetensors==0.5.2
 scikit-image==0.25.1
 scipy==1.15.2
-setuptools_scm=9.2.1
+setuptools_scm==9.2.1
 seqeval==1.2.2
 setuptools==69.5.1
 shapely==2.1.2
