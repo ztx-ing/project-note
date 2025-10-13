@@ -60,4 +60,10 @@ class DmcUtil:
             return dmc_id
         except Exception as e:
             print(e)
-            return None
+            result = {
+                "success": False,
+                "message": "上传文件错误",
+                "data": str(e)
+            }
+            return result
+            # return None
