@@ -24,7 +24,7 @@ from tqdm import tqdm
 
 from ppocr.utils.logging import get_logger
 
-from app.service.headers import requestsUtil
+from web.service.headers import requestsUtil
 from flask import request
 MODELS_DIR = os.path.expanduser("~/.paddleocr/models/")
 DOWNLOAD_RETRY_LIMIT = 3
