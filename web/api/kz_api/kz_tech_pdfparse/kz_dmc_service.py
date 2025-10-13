@@ -39,36 +39,81 @@ class DmcUtil:
         response = requests.get(url, headers=headers)
         return response
 
-    def upload_file(self, dmc_bucket, file_name, file_path,tenantId=""):
+    def upload_file(self, dmc_bucket, file_name, file_path, tenantId=""):
         url = dmc_url + dmc_upload
         url = url.format(bucket=dmc_bucket)
         try:
-            file_info = {"tenantId":tenantId,"expireDate": (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d 00:00:00")}
+            file_info = {"tenantId": tenantId,
+                         "expireDate": (datetime.now() + timedelta(days=7)).strftime("%Y-%m-%d 00:00:00")}
+
             if isinstance(file_path, (str, bytes, os.PathLike)):
-                # 老用法：磁盘文件
                 file_tuple = (file_name, open(file_path, 'rb'))
             else:
-                # 新用法：BytesIO 等文件句柄
                 file_tuple = (file_name, file_path, 'image/png')
+
             files = {
                 'file': file_tuple,
                 'fileInfo': (None, json.dumps(file_info), 'application/json')
             }
             headers = {'digi-middleware-auth-user': self.token}
+
             from web.util.log_setting import setup_logging
             logger = setup_logging()
+            logger.info(f"准备上传文件到: {url}")
 
             response = requests.post(url, headers=headers, files=files)
+            logger.info(f"响应状态码: {response.status_code}")
+            logger.info(f"响应内容: {response.text}")
 
-            logger.info(f"url:{url},response:{response}")
-            dmc_id = json.loads(response.text).get('data').get("id")
+            # 检查响应状态码
+            if response.status_code != 200:
+                result = {
+                    "success": False,
+                    "message": "上传文件错误",
+                    "data": f"API返回状态码: {response.status_code}, 响应: {response.text}"
+                }
+                return result
+
+            # 解析响应
+            response_data = json.loads(response.text)
+
+            # 检查 data 字段是否存在且不为 None
+            if 'data' not in response_data or response_data['data'] is None:
+                result = {
+                    "success": False,
+                    "message": "上传文件错误",
+                    "data": f"API响应中缺少data字段或data为null, 完整响应: {response.text}"
+                }
+                return result
+
+            # 检查 id 字段
+            if 'id' not in response_data['data'] or response_data['data']['id'] is None:
+                result = {
+                    "success": False,
+                    "message": "上传文件错误",
+                    "data": f"API响应中缺少id字段或id为null, data内容: {response_data['data']}"
+                }
+                return result
+
+            dmc_id = response_data['data']['id']
+            logger.info(f"成功获取文件ID: {dmc_id}")
             return dmc_id
+
+        except json.JSONDecodeError as e:
+            result = {
+                "success": False,
+                "message": "上传文件错误",
+                "data": f"响应不是有效的JSON格式: {str(e)}, 响应内容: {response.text if 'response' in locals() else '无响应'}"
+            }
+            return result
         except Exception as e:
-            print(e)
             result = {
                 "success": False,
                 "message": "上传文件错误",
                 "data": str(e)
             }
             return result
-            # return None
+        finally:
+            # 确保文件被关闭
+            if isinstance(file_path, (str, bytes, os.PathLike)) and 'file_tuple' in locals():
+                file_tuple[1].close()
