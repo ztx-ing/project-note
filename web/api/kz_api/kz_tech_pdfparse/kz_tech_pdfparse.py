@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import List
 from tqdm import tqdm
 import requests
-from kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
-from kz_api.kz_tech_pdfparse.ocr_api import VLChatManager
+from web.api.kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
+from web.api.kz_api.kz_tech_pdfparse.ocr_api import VLChatManager
 
 from util.log_setting.log_setting import setup_logging
 from config import (

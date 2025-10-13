@@ -16,6 +16,7 @@ import re  # [新增]
 from rapidfuzz import fuzz  # [新增：更靠谱的模糊匹配]
 # from paddleocr import PaddleOCR  # [新增：OCR]
 from web.service.tools.PaddleOCR.paddleocr import PaddleOCR
+from web.util.dmc_util import DmcUtil
 
 from web.util.font_util import FontLoader
 from web.util.image_util import draw_detections
@@ -239,7 +240,6 @@ class KZSectionToolingService:
 
         img_np = np.array(pil_img)
         res = self.ocr.ocr(img_np, cls=True)
-        res = None # 暂时禁用OCR
         items = res[0] if (res and res[0]) else []
         lines = [(self._normalize(it[1][0]), it[1][1]) for it in items]
         # 过滤低置信和无效token
@@ -637,14 +637,87 @@ class KZSectionToolingService:
         dmc_id = request_data.get("dmc_id")
         bucket = request_data.get("bucket", self.config["default_bucket"])
         token = request.headers.get("token")
-        
-        try:
-            # 直接调用处理函数，不使用SSE
-            results = self.post_process(session_id, dmc_id, bucket, token)
-            return jsonify(results)
-        except Exception as e:
-            logger.error(f"处理请求时出错: {str(e)}", exc_info=True)
-            return jsonify({"error": str(e)}), 500
+        def generate_events():
+            try:
+                dmcutil = DmcUtil(dmc_username, dmc_pwdhash)
+                max_retries = 3
+                file_size = -1
+                for retry in range(max_retries):
+                    try:
+                        response_fileinfo = dmcutil.get_file_info(
+                            dmcutil.get_user_token(), dmc_id, bucket
+                        )
+                        response_fileinfo = response_fileinfo.json()
+                        if response_fileinfo.get("code") == 200:
+                            file_size = response_fileinfo.get("data", {}).get("size", -1)
+                            if file_size != -1:
+                                break
+                    except Exception as e:
+                        print(f"第{retry + 1}次调用API出错: {str(e)}")
+
+                if file_size == -1:
+
+                    yield f"id: {session_id}\n"
+                    yield "event: failed\n"
+                    yield "data: {\"failed_info\": \"服务端繁忙，多次调用无法获取文件大小\"}\n\n"
+                    return
+                elif file_size > kz_file_limit_size:
+                    yield f"id: {session_id}\n"
+                    yield "event: failed\n"
+                    yield "data: {\"failed_info\": \"文件过大无法解析\"}\n\n"
+                    return
+
+                process_complete = threading.Event()
+                results = []
+                error_msg = None
+
+                def process_pic_wrapper():
+                    nonlocal results, error_msg
+                    try:
+                        # 子线程使用独立日志器，避免依赖Flask上下文
+                        logger.info(f"开始进行图纸内容识别")
+                        # 执行图纸内容识别（此时操作不依赖任何Flask上下文）
+                        results = KZSectionToolingService().post_process(session_id, dmc_id, bucket,token)
+                        logger.info(f"图纸内容识别完成")
+                    except Exception as e:
+                        error_msg = str(e)
+                        logger.info(f"图纸内容识别失败: {str(e)}")
+                    finally:
+                        process_complete.set()
+
+                processing_thread = threading.Thread(target=process_pic_wrapper, daemon=True)
+                processing_thread.start()
+
+                # 发送心跳直到处理完成（每10秒一次）
+                while not process_complete.is_set():
+                    yield f"id: {session_id}\n"
+                    yield "event: heartbeat\n"
+                    yield "data: {}\n\n"
+                    # 等待10秒，同时监听处理完成信号
+                    process_complete.wait(kz_heartbeat_interval)
+
+                if error_msg:
+                    raise Exception(error_msg)
+
+                processing_thread.join()
+                yield f"id: {session_id}\n"
+                yield "event: message\n"
+                yield f"data: {json.dumps(results, ensure_ascii=False)}\n\n"
+                # 发送最终完成事件
+                yield f"id: {session_id}\n"
+                yield "event: SUCCESS\n"
+                yield "data: 所有解析结果已发送完成\n\n"
+
+            except Exception as e:
+                yield f"id: {session_id}\n"
+                yield "event: failed\n"
+                yield f"data: {str(e)}\n\n"
+
+        return Response(
+            generate_events(), mimetype="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+        )
+
 
     def post_process(self, session_id, dmc_id, bucket, token):
         pdf_content = self.download_dmc_file(dmc_id, session_id, bucket)
