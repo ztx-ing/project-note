@@ -15,9 +15,10 @@ class DmcUtil:
         url = dmc_url + dmc_login
         params = {"pwdhash": self.pwd, "username": self.user}
         headers = {"Content-Type": "application/json"}
-        response = requests.post(url, data=json.dumps(params), headers=headers)
-        user_token = json.loads(response.text)["userToken"]
-        return user_token
+        # response = requests.post(url, data=json.dumps(params), headers=headers)
+        # user_token = json.loads(response.text)["userToken"]
+        # return user_token
+        pass
 
 
 

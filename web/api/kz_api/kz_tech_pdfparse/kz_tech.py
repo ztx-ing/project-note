@@ -4,10 +4,10 @@ import threading
 import uuid
 import time
 from flask import Blueprint, Flask, Response, request
-from kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
-from kz_api.kz_tech_pdfparse.kz_tech_pdfparse import process_pdf
+from web.api.kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
+from web.api.kz_api.kz_tech_pdfparse.kz_tech_pdfparse import process_pdf
 from util.log_setting.log_setting import setup_logging
-from kz_api.kz_tech_pdfparse.chunk_divide import chunk_divide
+from web.api.kz_api.kz_tech_pdfparse.chunk_divide import chunk_divide
 from config import (
     kz_folder_name as folder_name,
     kz_batch_switch as batch_switch,
