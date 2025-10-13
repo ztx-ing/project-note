@@ -63,18 +63,18 @@ kz_parse_url = os.getenv("kz_parse_url", "http://222.190.136.170:18006/file_pars
 kz_img_temp_path = os.getenv("kz_img_temp_path", '/kai_wis_ai_backend/app/api/tools/kz_tech_pdfparse/input/img_temp')
 
 redis_host = os.getenv('redis_host')
-redis_port = int(os.getenv('redis_port'))
+redis_port = int(os.getenv('redis_port'),6379)
 redis_max_connections = int(os.getenv('redis_max_connections'))
-redis_db = int(os.getenv('redis_db'))
+redis_db = int(os.getenv('redis_db'),0)
 redis_socket_connect_timeout = int(os.getenv('redis_socket_connect_timeout'))
-redis_key_ex_time = int(os.getenv('redis_key_ex_time'))
+redis_key_ex_time = int(os.getenv('redis_key_ex_time'),30)
 redis_password = os.getenv('redis_password')
 
 
 es_user = os.getenv('es_user')
 es_ip = os.getenv('es_ip')
 es_password = os.getenv('es_password')
-es_port = int(os.getenv('es_port'))
+es_port = int(os.getenv('es_port'),9200)
 es_index_name = 'kmo_kai_content_index'
 es_service_index_name = 'kmo_kai_service_index'
 es_setting = {
@@ -96,7 +96,7 @@ milvus_port = os.getenv('milvus_port')
 milvus_collection_name = 'kai_wis_collection_new'
 
 mysql_host = os.getenv('mysql_host')
-mysql_port = int(os.getenv('mysql_port'))
+mysql_port = int(os.getenv('mysql_port'),3306)
 mysql_user = os.getenv('mysql_user')
 mysql_password = os.getenv('mysql_password')
 mysql_database = os.getenv('mysql_database')
