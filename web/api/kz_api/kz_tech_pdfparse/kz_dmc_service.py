@@ -15,10 +15,27 @@ class DmcUtil:
         url = dmc_url + dmc_login
         params = {"pwdhash": self.pwd, "username": self.user}
         headers = {"Content-Type": "application/json"}
-        # response = requests.post(url, data=json.dumps(params), headers=headers)
-        # user_token = json.loads(response.text)["userToken"]
-        # return user_token
-        pass
+
+        try:
+            response = requests.post(url, data=json.dumps(params), headers=headers)
+            response.raise_for_status()  # 如果状态码不是200，会抛出异常
+
+            response_data = response.json()
+            user_token = response_data.get("userToken")
+
+            if not user_token:
+                raise ValueError("响应中没有找到userToken字段")
+
+            return user_token
+        except requests.exceptions.RequestException as e:
+            print(f"请求DMC登录API失败: {e}")
+            return None
+        except KeyError as e:
+            print(f"解析DMC登录响应失败，缺少字段: {e}")
+            return None
+        except Exception as e:
+            print(f"获取用户token时发生未知错误: {e}")
+            return None
 
 
 
