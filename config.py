@@ -59,7 +59,7 @@ kz_batch_stream_size = os.getenv("kz_batch_stream_size", 10)
 kz_output_dir = os.getenv("kz_output_dir", "/home/develop/DocumentParse/MinerU/output")
 kz_vl_model = os.getenv("kz_vl_model", "http://172.16.30.190:8000/v1")
 kz_tech_model = os.getenv("kz_tech_model", "http://172.16.30.191:8001/v1")
-kz_parse_url = os.getenv("kz_parse_url", "http://222.190.136.170:18006/file_parse")
+kz_parse_url = os.getenv("kz_parse_url", "http://47.102.215.110:8000/file_parse")
 kz_img_temp_path = os.getenv("kz_img_temp_path", '/kai_wis_ai_backend/app/api/tools/kz_tech_pdfparse/input/img_temp')
 
 redis_host = os.getenv('redis_host')
