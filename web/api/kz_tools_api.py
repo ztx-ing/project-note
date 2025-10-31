@@ -304,10 +304,10 @@ def drawing():
     return detector_service.process_detection_request(request)
 
 
-# @kz.route('/detect_components_img', methods=['POST'])
-# def detect_components_img():
-#     detector_service = KZSectionToolingService()
-#     return detector_service.post_process_img(request)
+@kz.route('/detect_components_pdf', methods=['POST'])
+def detect_components_img():
+    detector_service = KZSectionToolingService()
+    return detector_service.post_process_pdf(request)
 
 def encode_image(image_path):
     with open(image_path, "rb") as image_file:
