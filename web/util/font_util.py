@@ -1,4 +1,4 @@
-# app/util/font_util.py
+# web/util/font_util.py
 import os
 import logging
 from PIL import ImageFont

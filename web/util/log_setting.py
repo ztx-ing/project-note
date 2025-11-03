@@ -21,5 +21,4 @@ def setup_logging():
     # 将处理器添加到日志记录器中
     logger.addHandler(console_handler)
 
-    
     return logger
