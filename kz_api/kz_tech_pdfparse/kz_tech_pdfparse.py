@@ -50,8 +50,7 @@ def upload_pdf_file(pdf_path: str, output_dir: str, retry=3):
             # 表单参数配置（新增output_dir）
             data = {
                 "output_dir": output_dir,  # 传递输出路径
-                "lang_list": "en",
-                "backend": "pipeline",
+                "backend": "vlm-vllm-async-engine",
                 "parse_method": "auto",
                 "formula_enable": "True",
                 "table_enable": "True",
@@ -174,29 +173,29 @@ def process_content(content_list: List[dict], images: dict, bucket):
             elif item["type"] == "table":
                 content_item["caption"] = item["table_caption"]
                 content_item["footnote"] = item["table_footnote"]
-                # content_item["content"] = item["table_body"]
+                content_item["content"] = item.get("table_body", "")
                 # 处理图片路径为空的情况
-                if item["img_path"] == "":
-                    continue
-                table_image_url = Path(item["img_path"])
-                table_image_url = table_image_url.name
-                try:
-                    table_image_code = images.get(table_image_url, "")
-                    response = ocr_api.get_response(
-                        sys=sys, prompt=prompt, pic_url=table_image_code
-                    )
-                    # 凯众增加拼接逻辑
-                    if idx == 0:
-                        pass
-                    else:
-                        if content_modify_end[-1].get("type") == "text":
-                            res_content = content_modify_end[-1].get("content") + response
-                        else:
-                            res_content = response
-
-                    content_item["content"] = res_content
-                except Exception as e:
-                    content_item["content"] = ""
+                # if item["img_path"] == "":
+                #     continue
+                # table_image_url = Path(item["img_path"])
+                # table_image_url = table_image_url.name
+                # try:
+                #     table_image_code = images.get(table_image_url, "")
+                #     response = ocr_api.get_response(
+                #         sys=sys, prompt=prompt, pic_url=table_image_code
+                #     )
+                #     # 凯众增加拼接逻辑
+                #     if idx == 0:
+                #         pass
+                #     else:
+                #         if content_modify_end[-1].get("type") == "text":
+                #             res_content = content_modify_end[-1].get("content") + response
+                #         else:
+                #             res_content = response
+                #
+                #     content_item["content"] = res_content
+                # except Exception as e:
+                #     content_item["content"] = ""
             elif item["type"] == "text":
                 content_item["content"] = item["text"]
                 if "text_level" in item:

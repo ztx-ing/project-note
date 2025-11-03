@@ -3,6 +3,18 @@ import re
 import traceback
 
 
+def is_attachment(content, caption, footnote):
+    has_kw_con = bool(re.search(r'附[件表录册]', content, re.I))
+    has_kw_cap = bool(re.search(r'附[件表录册]', caption, re.I))
+    has_kw_foo = bool(re.search(r'附[件表录册]', footnote, re.I))
+    has_kw = has_kw_cap or has_kw_con or has_kw_foo
+    m_caption = re.search(r'附[件表录册][:：\-_\s]*(?:[(\[]?(\d+)[)\]]?)', caption, re.I)
+    m_footnote = re.search(r'附[件表录册][:：\-_\s]*(?:[(\[]?(\d+)[)\]]?)', footnote, re.I)
+    m = m_caption or m_footnote
+
+    return has_kw, int(m.group(1)) if m else 0
+
+
 def is_main_number(content):
     if not isinstance(content, (str, bytes)):
         return None  # 或者返回一个默认值
@@ -87,7 +99,12 @@ def chunk_divide(data_json):
 
             # 2. 主编号合并逻辑（如"2","4.5"等）
             num_match = is_main_number(content)
-            if num_match and page_idx > 0:
+            caption = data[i].get("caption", "")
+            footnote = data[i].get("footnote", "")
+            caption = str(caption or '')
+            footnote = str(footnote or '')
+            is_atta, num = is_attachment(content, caption,footnote)
+            if num_match and page_idx > 0 and not is_atta:
                 page_idx_list = [str(page_idx)]
                 this_number = get_number(content)
                 merged = [content]
@@ -118,7 +135,33 @@ def chunk_divide(data_json):
                 idx += 1
                 continue
 
-                # 其他情况，直接略过
+            # 3.附件分割处理逻辑
+
+            if is_atta and num > 0 and page_idx > 3:
+                page_idx_list = [str(page_idx)]
+                content_ = caption+content+footnote
+                merged = [content_]
+                i += 1
+                while i < n:
+                    next_content = data[i].get("content", "")
+                    next_page_idx = int(data[i].get("page_idx", "0"))
+                    next_caption = str(data[i].get("caption", "") or "")
+                    next_footnote = str(data[i].get("footnote", "") or "")
+                    next_is_atta, next_num = is_attachment(next_content, next_caption, next_footnote)
+                    if next_num == num+1:
+                        break
+                    next_content_ = next_caption + next_content + next_footnote
+                    merged.append(next_content_)
+                    page_idx_list.append(str(next_page_idx))
+                    i += 1
+                technical_protocol_data.append({
+                    "id": str(idx),
+                    "content": "\n".join([item for item in merged if item is not None]),
+                    "page_idx": list(dict.fromkeys(page_idx_list))
+                })
+                idx += 1
+                continue
+            # 其他情况，直接略过
             i += 1
 
     except Exception as e:
@@ -130,8 +173,10 @@ def chunk_divide(data_json):
 
 
 if __name__ == "__main__":
-    with open(r'D:\my_projects\kai_wis_ai_backend\app\api\tools\kz_tech_pdfparse\技术协议-样本1.json', 'r',
-              encoding='utf-8') as f:
+    with open(
+            r'D:\my_projects\凯众\两支接口代仓\doc_recognition\doc_recognition\kz_api\kz_tech_pdfparse\技术协议-样本5.json',
+            'r',
+            encoding='utf-8') as f:
         data_json = json.load(f)
     data = {"technical_protocol_data": data_json}
     a = chunk_divide(data)
