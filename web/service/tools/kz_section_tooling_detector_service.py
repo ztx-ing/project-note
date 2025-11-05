@@ -44,7 +44,7 @@ CONFIG = {
         "section": "#FF0000", "tooling": "#0000FF", "table": "#008000", "text": "#FFFF00",
         "kezi": "#00FFFF", "keziw": "#FF00FF", "quxian": "#A52A2A", "tuyou": "#FFC0CB",
         "other_zhuangzhi": "#808080", "unknown": "#FFA500", "inside": "#800080",
-        "hengpou": "#008080", "strength": "FFC0CB", "quxian_s": "FFA500"
+        "hengpou": "#008080", "strength": "#FFC0CB", "quxian_s": "#FFA500"
     },
     "category_map": {
         "section": "poumian", "tooling": "gongzhuang", "table": "table", "text": "text",
@@ -262,17 +262,29 @@ class KZSectionToolingService:
         s = "".join(res).strip().upper()
         return " ".join(s.split())
 
-    def _ocr_image(self, pil_img: Image.Image):
+    def _call_ocr_service(self, pil_img: Image.Image, preserve_case: bool = False):
+        """
+        调用OCR服务识别图像
+
+        Args:
+            pil_img: PIL图像
+            preserve_case: 是否保留大小写（用于编号识别）
+
+        Returns:
+            [(text, confidence), ...] 或 []
+        """
         try:
             lines = self.ocr_client.ocr_image(
                 pil_img=pil_img,
                 max_long_side=self.config["ocr"].get("max_long_side", 2200),
-                apply_filter=True
+                apply_filter=True,
+                preserve_case=preserve_case
             )
-            if not lines: logger.warning("OCR返回空结果，可能是图像无文字或识别失败")
+            if not lines:
+                logger.warning("OCR返回空结果")
             return lines
         except Exception as e:
-            logger.error(f"OCR调用失败: {e}", exc_info=True)
+            logger.error(f"OCR服务调用失败: {e}", exc_info=True)
             return []
 
     def _text_contains_any(self, text: str, candidates: list, thr=80) -> bool:
@@ -296,7 +308,7 @@ class KZSectionToolingService:
     def find_control_point_table(self, table_images: list):
         for idx, img in enumerate(table_images):
             try:
-                lines = self._ocr_image(img)
+                lines = self._call_ocr_service(img)
                 if lines and self._is_control_table_by_rules(lines):
                     logger.info(f"控制点表格命中：第 {idx + 1} 个 table")
                     return img
@@ -449,129 +461,319 @@ class KZSectionToolingService:
                 'total_blocks': len(all_blocks)}
 
     def _apply_text_segmentation(self, reading_order_result):
+        """应用文字分段并重新编号 - inside和outside独立编号"""
         logger.info("开始文字分段...")
-        reading_order_result['inside_blocks'] = self._segment_blocks_by_numbering(
-            reading_order_result['inside_blocks'], 'inside_order')
-        reading_order_result['outside_blocks'] = self._segment_blocks_by_numbering(
-            reading_order_result['outside_blocks'], 'outside_order')
-        reading_order_result['all_blocks'] = reading_order_result['inside_blocks'] + reading_order_result[
-            'outside_blocks']
+
+        # 分别处理inside区域的分段和重新编号
+        inside_blocks = self._segment_and_renumber_blocks(
+            reading_order_result['inside_blocks'], 'inside')
+
+        # 分别处理outside区域的分段和重新编号
+        outside_blocks = self._segment_and_renumber_blocks(
+            reading_order_result['outside_blocks'], 'outside')
+
+        # 合并（但不重新编号）
+        all_blocks = inside_blocks + outside_blocks
+
+        reading_order_result.update({
+            'inside_blocks': inside_blocks,
+            'outside_blocks': outside_blocks,
+            'all_blocks': all_blocks,
+            'total_blocks': len(all_blocks)
+        })
+
+        # 记录分段信息
+        logger.info(f"分段完成:")
+        logger.info(f"  Inside区域: {len(inside_blocks)}个块")
+        for block in inside_blocks:
+            logger.info(f"    顺序{block['final_order']}: {block['type']}")
+
+        logger.info(f"  Outside区域: {len(outside_blocks)}个块")
+        for block in outside_blocks:
+            logger.info(f"    顺序{block['final_order']}: {block['type']}")
+
         return reading_order_result
 
-    def _segment_blocks_by_numbering(self, blocks, order_field):
-        new_blocks, current_order = [], 1
+    def _segment_and_renumber_blocks(self, blocks, region_type):
+        """对块进行分段并在区域内重新编号"""
+        expanded_blocks = []
+
+        # 第一步：展开分段
         for block in blocks:
             if block['type'] == 'text':
+                # 对文本块进行分段
                 split_blocks = self._split_text_block_by_numbering(block)
-                for split_block in split_blocks:
-                    split_block[order_field] = current_order
-                    new_blocks.append(split_block)
-                current_order += 1
+
+                for idx, split_block in enumerate(split_blocks, 1):
+                    # 保留原始信息
+                    split_block['original_order'] = block.get('order', 0)
+                    split_block['segment_index'] = idx
+                    split_block['total_segments'] = len(split_blocks)
+                    split_block['is_split'] = len(split_blocks) > 1
+
+                    if region_type == 'outside':
+                        split_block['is_outside'] = True
+                        split_block['original_category'] = block.get('original_category')
+
+                    expanded_blocks.append(split_block)
             else:
-                block[order_field] = current_order
-                new_blocks.append(block)
-                current_order += 1
-        logger.info(f"分段完成: 原{len(blocks)}个块 -> 现{len(new_blocks)}个块（order范围：1-{current_order - 1}）")
-        return new_blocks
+                # 非文本块保持不变
+                block['original_order'] = block.get('order', 0)
+                block['is_split'] = False
+
+                if region_type == 'outside':
+                    block['is_outside'] = True
+
+                expanded_blocks.append(block)
+
+        # 第二步：在区域内重新编号
+        for idx, block in enumerate(expanded_blocks, 1):
+            block['final_order'] = idx  # 区域内的最终顺序
+
+            # 构建显示文本
+            if block.get('is_split'):
+                # 分段的文本：显示原顺序和段号
+                block['order_display'] = f"{block['original_order']}-{block['segment_index']}"
+            else:
+                # 非分段：直接显示最终顺序
+                block['order_display'] = str(idx)
+
+        return expanded_blocks
 
     def _split_text_block_by_numbering(self, block):
-        if 'cropped_image' not in block: return [block]
+        """按编号模式拆分文本块"""
+        if 'cropped_image' not in block:
+            logger.debug("文本块缺少cropped_image，跳过分段")
+            block['ocr_text'] = ''
+            block['is_split'] = False
+            return [block]
+
         try:
-            ocr_result = self._ocr_image(block['cropped_image'])
+            # 获取OCR结果
+            ocr_result = self._call_ocr_service(block['cropped_image'], preserve_case=True)
+
             if not ocr_result:
+                logger.warning("OCR返回空结果，无法分段")
                 block['ocr_text'] = ''
+                block['is_split'] = False
                 return [block]
 
-            full_text = ' '.join([text for text, _ in ocr_result])
-            numbering_patterns = [r'^\d+[\.\、]', r'^\(\d+\)', r'^[一二三四五六七八九十]+[\.\、]', r'^[①②③④⑤⑥⑦⑧⑨⑩]',
-                                  r'^[a-zA-Z][\.\、\)]', r'^第[一二三四五六七八九十\d]+[条章节]']
+            # ========== 关键调试信息 ==========
+            logger.info(f"========== 文本块OCR分段诊断 ==========")
+            logger.info(f"OCR返回行数: {len(ocr_result)}")
+            logger.info(f"OCR返回内容类型: {type(ocr_result)}")
 
-            segments, current_segment = [], []
+            for idx, item in enumerate(ocr_result[:10], 1):  # 只显示前10行
+                logger.info(f"行{idx}: {item}")
+
+            if len(ocr_result) > 10:
+                logger.info(f"... 还有 {len(ocr_result) - 10} 行")
+            # ====================================
+
+            # 定义编号模式
+            numbering_patterns = [
+                r'^\d+[\.\。]',  # 1. 或 1。
+                r'^\d+[、,，]',  # 1、2、3、
+                r'^\(\d+\)',  # (1) (2) (3)
+                r'^\d+\)',  # 1) 2) 3)
+                r'^\[\d+\]',  # [1] [2] [3]
+                r'^[一二三四五六七八九十]+[、\.]',
+                r'^第[一二三四五六七八九十\d]+[条章节款项]',
+                r'^[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]',
+                r'^[A-Za-z][\.\。]',  # 添加中文句号
+                r'^[A-Za-z][、,，]',
+                r'^[A-Za-z]\)',
+                r'^\([A-Za-z]\)',
+                r'^[IVXivx]+[\.\。]',
+            ]
+
+            compiled_patterns = [re.compile(p) for p in numbering_patterns]
+
+            # 分段处理
+            segments = []
+            current_segment = []
+
             for line_text, confidence in ocr_result:
-                is_new = any(re.match(p, line_text.strip()) for p in numbering_patterns)
-                if is_new and current_segment:
-                    segments.append(current_segment)
-                    current_segment = []
-                current_segment.append((line_text, confidence))
-            if current_segment: segments.append(current_segment)
+                line_stripped = line_text.strip()
+
+                # ========== 关键调试：检查每行是否匹配 ==========
+                matched_pattern = None
+                for pattern in compiled_patterns:
+                    if pattern.match(line_stripped):
+                        matched_pattern = pattern.pattern
+                        break
+
+                if matched_pattern:
+                    logger.info(f"✓ 匹配到编号: '{line_stripped[:50]}' (模式: {matched_pattern})")
+
+                    if current_segment:
+                        logger.info(f"  → 保存上一段落（{len(current_segment)}行）")
+                        segments.append(current_segment)
+
+                    current_segment = [(line_text, confidence)]
+                else:
+                    logger.debug(f"✗ 未匹配编号: '{line_stripped[:50]}'")
+                    current_segment.append((line_text, confidence))
+                # =============================================
+
+            # 保存最后一个段落
+            if current_segment:
+                segments.append(current_segment)
+
+            # 结果统计
+            logger.info(f"========== 分段结果 ==========")
+            logger.info(f"检测到段落数: {len(segments)}")
 
             if len(segments) <= 1:
+                logger.warning(f"⚠️ 未检测到多段编号，保持单段")
+                full_text = '\n'.join([text for text, _ in ocr_result])
                 block['ocr_text'] = full_text
+                block['is_split'] = False
                 return [block]
 
-            logger.info(f"文本块(bbox:{block['bbox']})拆分成{len(segments)}个段落")
+            # 显示每个段落的信息
+            for idx, seg in enumerate(segments, 1):
+                first_line = seg[0][0] if seg else ""
+                logger.info(f"段落{idx}: '{first_line[:50]}...' (共{len(seg)}行)")
+
+            # 构建分段块
             split_blocks = []
-            for segment_idx, segment_lines in enumerate(segments):
+            for segment_idx, segment_lines in enumerate(segments, 1):
                 new_block = block.copy()
-                new_block['ocr_text'] = ' '.join([text for text, _ in segment_lines])
-                new_block.update({'segment_index': segment_idx + 1, 'is_split': True, 'total_segments': len(segments),
-                                  'original_bbox': block['bbox']})
+                segment_text = '\n'.join([text for text, _ in segment_lines])
+
+                new_block.update({
+                    'ocr_text': segment_text,
+                    'segment_index': segment_idx,
+                    'is_split': True,
+                    'total_segments': len(segments),
+                    'original_bbox': block['bbox']
+                })
                 split_blocks.append(new_block)
+
             return split_blocks
+
         except Exception as e:
-            logger.warning(f"文本块拆分失败: {e}")
+            logger.error(f"文本块拆分失败: {e}", exc_info=True)
             block['ocr_text'] = ''
+            block['is_split'] = False
             return [block]
 
     def _group_images_with_reading_order(self, detections, reading_order_result):
+        """按阅读顺序分组图像 - 支持所有检测类型（优化版）"""
         logger.info("开始按阅读顺序分组图像...")
+
+        # 初始化所有类别
         grouped_images = {k: [] for k in self.config["category_map"].values()}
         grouped_images['outside'] = []
 
-        blocks_by_bbox_order = {}
+        # 构建bbox到块的映射
+        blocks_by_bbox = {}
         for block in reading_order_result['all_blocks']:
-            bbox_key = tuple(block.get('original_bbox', block['bbox']))
-            order_region = 'outside' if block.get('is_outside') else 'inside'
-            order = block.get('outside_order' if block.get('is_outside') else 'inside_order', 0)
-            key = (bbox_key, (order_region, order))
-            if key not in blocks_by_bbox_order: blocks_by_bbox_order[key] = []
-            blocks_by_bbox_order[key].append(block)
+            bbox = tuple(block.get('original_bbox', block['bbox']))
+            if bbox not in blocks_by_bbox:
+                blocks_by_bbox[bbox] = []
+            blocks_by_bbox[bbox].append(block)
 
-        processed_detections = set()
+        # 一次遍历处理所有检测
         for det in detections:
-            if id(det) in processed_detections: continue
+            class_name = det['class_name']
 
-            class_name, cropped_image, bbox_key = det['class_name'], det['cropped_image'], tuple(det['bbox'])
+            # 跳过inside框（不是实际内容）
+            if class_name == 'inside':
+                continue
+
+            cropped_image = det['cropped_image']
+            bbox_key = tuple(det['bbox'])
             downstream_category = self.config["category_map"].get(class_name, class_name)
 
-            matched = False
-            for (stored_bbox, (region, order)), blocks in blocks_by_bbox_order.items():
-                if stored_bbox == bbox_key:
-                    matched = True
-                    segment_info = self._build_segment_info(blocks)
-                    if det.get('is_outside'):
-                        segment_info['original_category'] = det.get('original_category', class_name)
-                        grouped_images['outside'].append((cropped_image, order, segment_info))
-                    elif class_name == 'text':
-                        grouped_images['text'].append((cropped_image, order, segment_info))
+            # 处理有阅读顺序的text和table
+            if class_name in ['text', 'table'] and bbox_key in blocks_by_bbox:
+                matched_blocks = blocks_by_bbox[bbox_key]
+                final_order = matched_blocks[0].get('final_order', 0)
+                order_display = matched_blocks[0].get('order_display', str(final_order))
+
+                if det.get('is_outside'):
+                    # outside区域
+                    segment_info = self._build_segment_info(matched_blocks)
+                    segment_info['original_category'] = det.get('original_category', class_name)
+                    grouped_images['outside'].append((cropped_image, final_order, segment_info, order_display))
+                else:
+                    # inside区域
+                    if class_name == 'text':
+                        segment_info = self._build_segment_info(matched_blocks)
+                        grouped_images['text'].append((cropped_image, final_order, segment_info, order_display))
                     elif class_name == 'table':
-                        grouped_images['table'].append((cropped_image, order))
-                    processed_detections.add(id(det))
-                    break
+                        grouped_images['table'].append((cropped_image, final_order, order_display))
 
-            if not matched and downstream_category in grouped_images:
-                grouped_images[downstream_category].append(cropped_image)
+            # 处理没有阅读顺序的类型
+            elif class_name in ['text', 'table']:
+                # text/table未匹配到阅读顺序（罕见）
+                if downstream_category in grouped_images:
+                    grouped_images[downstream_category].append(cropped_image)
+                    logger.warning(f"发现未匹配阅读顺序的{class_name}，直接加入")
 
+            # 处理其他类型（poumian, gongzhuang等）
+            else:
+                if downstream_category in grouped_images:
+                    grouped_images[downstream_category].append(cropped_image)
+                    logger.debug(f"添加{class_name}到{downstream_category}类别")
+
+        # 对需要排序的类别进行排序
         for category in ['text', 'table', 'outside']:
             if grouped_images[category]:
-                grouped_images[category] = sorted(grouped_images[category], key=lambda x: x[1])
+                grouped_images[category].sort(key=lambda x: x[1] if isinstance(x, tuple) and len(x) > 1 else 0)
                 logger.info(f"{category}类别完成: {len(grouped_images[category])}个图像")
+
+                # 输出排序信息（简化）
+                for item in grouped_images[category]:
+                    order_display = item[3] if isinstance(item, tuple) and len(item) > 3 else \
+                        (item[2] if isinstance(item, tuple) and len(item) > 2 else "未知顺序")
+                    logger.debug(f"  {order_display}")
+
+        # 统计其他类别
+        other_categories = ['poumian', 'gongzhuang', 'hengpou', 'kezi', 'keziw',
+                            'quxian', 'quxian_s', 'tuyou', 'strength', 'other_zhuangzhi', 'unknown']
+
+        for category in other_categories:
+            if category in grouped_images and grouped_images[category]:
+                logger.info(f"{category}类别: {len(grouped_images[category])}个图像")
+
         return grouped_images
 
+    from typing import List, Dict, Tuple, Optional, Any
     def _build_segment_info(self, blocks):
-        segment_info = {'is_split': len(blocks) > 1, 'total_segments': len(blocks), 'segments': []}
-        sorted_blocks = sorted(blocks, key=lambda b: b.get('segment_index', 0))
+        """
+        构建分段信息
+
+        Args:
+            blocks: 块列表
+
+        Returns:
+            包含分段信息的字典
+        """
+        segment_info = {
+            'is_split': len(blocks) > 1,
+            'total_segments': len(blocks),
+            'segments': []
+        }
+
+        # 按segment_index排序（如果有）
+        sorted_blocks = sorted(blocks, key=lambda b: b.get('segment_index', 1))
+
         for block in sorted_blocks:
             segment_info['segments'].append({
                 'segment_index': block.get('segment_index', 1),
                 'text': block.get('ocr_text', ''),
-                'type': block.get('type', 'text')})
+                'type': block.get('type', 'text'),
+                'final_order': block.get('final_order'),
+                'order_display': block.get('order_display', '')
+            })
+
         return segment_info
 
     def visualize_enhanced_reading_order(self, image, detections, reading_order_result, session_id, page_idx=1):
-        """
-        可视化完整结果 - 绘图全部通过服务完成
-        """
+        """可视化完整结果 - 绘图全部通过服务完成，返回可视化图像的DMC URL"""
         from PIL import ImageDraw, ImageFont
 
         vis_options = self.config.get("visualization_options", {})
@@ -584,12 +786,8 @@ class KZSectionToolingService:
         # 1. 远程绘制所有检测框
         if draw_all:
             logger.info(f"Page {page_idx}: 通过服务绘制检测框...")
-
             page_detections = [det for det in detections if det.get('page', 1) == page_idx]
-
-            # 准备绘图服务需要的数据
             draw_data = [{'bbox': d['bbox'], 'label': d['class_name']} for d in page_detections]
-
             vis_image = self.ocr_client.draw_detections(image, draw_data)
 
             if not vis_image:
@@ -613,23 +811,39 @@ class KZSectionToolingService:
             for group, prefix in [('inside_blocks', 'IN'), ('outside_blocks', 'OUT')]:
                 blocks_by_bbox = self._merge_split_blocks(reading_order_result.get(group, []))
                 for _, blocks in blocks_by_bbox.items():
-                    self._draw_reading_order_label(draw, blocks, color_schemes.get(group.split('_')[0], {}), label_font,
-                                                   prefix)
+                    self._draw_reading_order_label(draw, blocks, color_schemes.get(group.split('_')[0], {}),
+                                                   label_font, prefix)
 
-    def _merge_split_blocks(self, blocks):
-        blocks_by_bbox = {}
-        for block in blocks:
-            bbox = tuple(block.get('original_bbox', block['bbox']))
-            if bbox not in blocks_by_bbox: blocks_by_bbox[bbox] = []
-            blocks_by_bbox[bbox].append(block)
-        return blocks_by_bbox
+        # 3. 上传到DMC或保存并返回URL
+        try:
+            # 保存到临时文件
+            temp_filename = f"vis_{session_id}_page{page_idx}.png"
+            temp_path = os.path.join(self.config.get('output_dir', 'temp/results'), temp_filename)
+            os.makedirs(os.path.dirname(temp_path), exist_ok=True)
+            vis_image.save(temp_path)
 
-    def _draw_merged_block(self, draw, blocks, color_scheme, font, prefix):
+            # TODO: 这里应该上传到DMC并返回URL
+            # 目前返回本地路径
+            logger.info(f"可视化图像已保存: {temp_path}")
+            return temp_path
+
+        except Exception as e:
+            logger.error(f"保存可视化图像失败: {e}")
+            return None
+
+    def _draw_reading_order_label(self, draw, blocks, color_scheme, font, prefix):
+        """绘制阅读顺序标签 - 修正方法名和实现"""
         first_block = blocks[0]
         bbox = first_block.get('original_bbox', first_block['bbox'])
-        order = first_block.get('inside_order' if prefix == 'IN' else 'outside_order', 0)
-        text = f"{prefix}-{order} [{len(blocks)}段]" if len(blocks) > 1 and first_block.get(
-            'is_split') else f"{prefix}-{order}"
+        order_display = first_block.get('order_display', '')
+
+        # 如果没有order_display，使用传统方式
+        if not order_display:
+            order = first_block.get('inside_order' if prefix == 'IN' else 'outside_order', 0)
+            text = f"{prefix}-{order} [{len(blocks)}段]" if len(blocks) > 1 and first_block.get(
+                'is_split') else f"{prefix}-{order}"
+        else:
+            text = order_display
 
         x1, y1, x2, y2 = map(int, bbox)
         color = color_scheme.get(first_block['type'], '#FFFF00')
@@ -646,12 +860,10 @@ class KZSectionToolingService:
         text_width, text_height = bbox_text[2] - bbox_text[0], bbox_text[3] - bbox_text[1]
         padding = 10
 
-        # ========== 修复：正确获取图像宽度 ==========
         try:
-            image_width, _ = draw.im.getbbox()[2:]
-        except AttributeError:
-            # 兼容旧版Pillow
             image_width, _ = draw.im.size
+        except AttributeError:
+            image_width, _ = draw.im.getbbox()[2:]
 
         bg_x1 = max(0, x1 - 5)
         bg_y1 = max(0, y1 - text_height - padding * 2 - 5)
@@ -660,6 +872,15 @@ class KZSectionToolingService:
 
         draw.rectangle([bg_x1, bg_y1, bg_x2, bg_y2], fill=color)
         draw.text((bg_x1 + padding, bg_y1 + padding), text, fill='#FFFFFF', font=font)
+
+    def _merge_split_blocks(self, blocks):
+        blocks_by_bbox = {}
+        for block in blocks:
+            bbox = tuple(block.get('original_bbox', block['bbox']))
+            if bbox not in blocks_by_bbox: blocks_by_bbox[bbox] = []
+            blocks_by_bbox[bbox].append(block)
+        return blocks_by_bbox
+
 
     def post_process(self, session_id, dmc_id, bucket, token):
         pdf_content = self.download_dmc_file(dmc_id, session_id, bucket)
@@ -685,128 +906,327 @@ class KZSectionToolingService:
         dmc_id = request_data.get("dmc_id")
         bucket = request_data.get("bucket", self.config["default_bucket"])
         token = request.headers.get("token")
+
         def generate_events():
             try:
+                # 检查文件大小
                 dmcutil = DmcUtil(dmc_username, dmc_pwdhash)
-                max_retries = 3
-                file_size = -1
-                for retry in range(max_retries):
-                    try:
-                        response_fileinfo = dmcutil.get_file_info(
-                            dmcutil.get_user_token(), dmc_id, bucket
-                        )
-                        response_fileinfo = response_fileinfo.json()
-                        if response_fileinfo.get("code") == 200:
-                            file_size = response_fileinfo.get("data", {}).get("size", -1)
-                            if file_size != -1:
-                                break
-                    except Exception as e:
-                        print(f"第{retry + 1}次调用API出错: {str(e)}")
+                file_size = self._get_file_size_with_retry(dmcutil, dmc_id, bucket)
 
                 if file_size == -1:
-
-                    yield f"id: {session_id}\n"
-                    yield "event: failed\n"
-                    yield "data: {\"failed_info\": \"服务端繁忙，多次调用无法获取文件大小\"}\n\n"
+                    yield self._format_sse_event(session_id, "failed",
+                                                 {"failed_info": "服务端繁忙，多次调用无法获取文件大小"})
                     return
                 elif file_size > kz_file_limit_size:
-                    yield f"id: {session_id}\n"
-                    yield "event: failed\n"
-                    yield "data: {\"failed_info\": \"文件过大无法解析\"}\n\n"
+                    yield self._format_sse_event(session_id, "failed",
+                                                 {"failed_info": "文件过大无法解析"})
                     return
 
+                # 在子线程中处理（复用当前实例，不重新创建）
                 process_complete = threading.Event()
-                results = []
+                results = {}
                 error_msg = None
 
                 def process_pic_wrapper():
                     nonlocal results, error_msg
                     try:
-                        # 子线程使用独立日志器，避免依赖Flask上下文
                         logger.info(f"开始进行图纸内容识别")
-                        # 执行图纸内容识别（此时操作不依赖任何Flask上下文）
-                        results = KZSectionToolingService().post_process(session_id, dmc_id, bucket,token)
+                        results = self.post_process(session_id, dmc_id, bucket, token)  # 使用self
                         logger.info(f"图纸内容识别完成")
                     except Exception as e:
                         error_msg = str(e)
-                        logger.info(f"图纸内容识别失败: {str(e)}")
+                        logger.error(f"图纸内容识别失败: {e}", exc_info=True)
                     finally:
                         process_complete.set()
 
                 processing_thread = threading.Thread(target=process_pic_wrapper, daemon=True)
                 processing_thread.start()
 
-                # 发送心跳直到处理完成（每10秒一次）
+                # 发送心跳
                 while not process_complete.is_set():
-                    yield f"id: {session_id}\n"
-                    yield "event: heartbeat\n"
-                    yield "data: {}\n\n"
-                    # 等待10秒，同时监听处理完成信号
+                    yield self._format_sse_event(session_id, "heartbeat", {})
                     process_complete.wait(kz_heartbeat_interval)
 
                 if error_msg:
                     raise Exception(error_msg)
 
                 processing_thread.join()
-                yield f"id: {session_id}\n"
-                yield "event: message\n"
-                yield f"data: {json.dumps(results, ensure_ascii=False)}\n\n"
-                # 发送最终完成事件
-                yield f"id: {session_id}\n"
-                yield "event: SUCCESS\n"
-                yield "data: 所有解析结果已发送完成\n\n"
+                yield self._format_sse_event(session_id, "message", results)
+                yield self._format_sse_event(session_id, "SUCCESS", "所有解析结果已发送完成")
 
             except Exception as e:
-                yield f"id: {session_id}\n"
-                yield "event: failed\n"
-                yield f"data: {str(e)}\n\n"
+                logger.error(f"处理请求失败: {e}", exc_info=True)
+                yield self._format_sse_event(session_id, "failed", str(e))
 
         return Response(
-            generate_events(), mimetype="text/event-stream",
-            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+            generate_events(),
+            mimetype="text/event-stream",
+            headers={"Cache-Control": "no-cache", "Connection": "keep-alive"}
         )
 
+    def _get_file_size_with_retry(self, dmcutil, dmc_id, bucket, max_retries=3):
+        """获取文件大小（带重试）"""
+        for retry in range(max_retries):
+            try:
+                response_fileinfo = dmcutil.get_file_info(
+                    dmcutil.get_user_token(), dmc_id, bucket
+                )
+                response_fileinfo = response_fileinfo.json()
+                if response_fileinfo.get("code") == 200:
+                    file_size = response_fileinfo.get("data", {}).get("size", -1)
+                    if file_size != -1:
+                        return file_size
+            except Exception as e:
+                logger.warning(f"第{retry + 1}次获取文件大小失败: {e}")
+        return -1
+
+    def _format_sse_event(self, session_id, event_type, data):
+        """格式化SSE事件"""
+        data_str = json.dumps(data, ensure_ascii=False) if isinstance(data, dict) else str(data)
+        return f"id: {session_id}\nevent: {event_type}\ndata: {data_str}\n\n"
+
     def attach_control_table_category_with_order(self, grouped_images):
+        """识别并添加控制点表格"""
         cat_name = self.config["control_table"]["category_name"]
-        if cat_name not in grouped_images: grouped_images[cat_name] = []
+        if cat_name not in grouped_images:
+            grouped_images[cat_name] = []
 
         tables = grouped_images.get("table", [])
-        if tables:
-            table_images = [img for img, _ in tables] if isinstance(tables[0], tuple) else tables
+        if not tables:
+            return grouped_images
+
+        # 提取表格图像（统一处理元组和直接图像）
+        table_images = []
+        for item in tables:
+            if isinstance(item, tuple):
+                table_images.append(item[0])  # 元组的第一个元素是图像
+            elif isinstance(item, Image.Image):
+                table_images.append(item)
+
+        if table_images:
             hit_img = self.find_control_point_table(table_images)
             if hit_img:
                 grouped_images[cat_name].append(hit_img)
                 logger.info("找到控制点表格，已加入分组")
+
         return grouped_images
 
-    def call_kz_recognize_with_order(self, grouped_images, bucket, token):
+    def _get_text_content(self, img, seg_info):
+        """获取文本内容 - 优先使用分段信息"""
+        # 优先使用已有的OCR结果
+        if seg_info and seg_info.get('segments'):
+            texts = [seg['text'] for seg in seg_info['segments'] if seg.get('text')]
+            if texts:
+                logger.debug(f"从分段信息获取文本({len(texts)}段)")
+                return '\n'.join(texts)
+
+        # 否则重新OCR
         try:
-            summary = {'statistics': {}, 'text_segments': [], 'outside_segments': []}
-            for category, items in grouped_images.items():
-                if category in ['text', 'outside'] and items and len(items[0]) == 3:
-                    summary['statistics'][category] = len(items)
-                    for _, order, seg_info in items:
-                        seg_summary = {'order': order,
-                                       'segments': [{'index': s['segment_index'], 'preview': s['text'][:100]} for s in
-                                                    seg_info['segments']]}
-                        if category == 'text':
-                            summary['text_segments'].append(seg_summary)
-                        else:
-                            summary['outside_segments'].append(seg_summary)
-                elif category == 'table' and items and isinstance(items[0], tuple):
-                    orders = [order for _, order in items]
-                    summary['statistics'][category] = len(items)
-                    if orders: summary['statistics'][f"{category}_order_range"] = f"{min(orders)}-{max(orders)}"
-                else:
-                    summary['statistics'][category] = len(items) if items else 0
+            logger.debug("通过OCR服务重新识别文本")
+            lines = self._call_ocr_service(img)
+            return '\n'.join([text for text, _ in lines]) if lines else ''
+        except Exception as e:
+            logger.warning(f"OCR识别失败: {e}")
+            return ''
 
-            logger.info(f"调用下游接口 kz_recognize, 图像数量统计: {summary['statistics']}")
+    def call_kz_recognize_with_order(self, grouped_images, bucket, token):
+        """调用下游接口 - 使用context统一格式，正确处理混合排序和分段"""
+        try:
+            # 准备传给下游的数据
+            downstream_data = {
+                'context': [],  # inside区域的文本和表格（混合排序）
+                'outside': [],  # outside区域的内容（混合排序）
+                'poumian': [],
+                'gongzhuang': [],
+                'hengpou': [],
+                'kezi': [],
+                'keziw': [],
+                'quxian': [],
+                'quxian_s': [],
+                'tuyou': [],
+                'strength': [],
+                'other_zhuangzhi': []
+            }
 
+            # ========== 1. 处理inside区域：混合text和table，统一排序分段 ==========
+            context_items = []
+
+            # 收集所有text块
+            for item in grouped_images.get('text', []):
+                if isinstance(item, tuple) and len(item) >= 4:
+                    img, original_order, seg_info, order_display = item
+                    context_items.append({
+                        'original_order': original_order,
+                        'type': 'text',
+                        'image': img,
+                        'seg_info': seg_info
+                    })
+
+            # 收集所有table块
+            for item in grouped_images.get('table', []):
+                if isinstance(item, tuple) and len(item) >= 3:
+                    img, original_order, order_display = item
+                    context_items.append({
+                        'original_order': original_order,
+                        'type': 'table',
+                        'image': img,
+                        'seg_info': None
+                    })
+
+            # 按原始顺序排序
+            context_items.sort(key=lambda x: x['original_order'])
+
+            logger.info(f"Context原始顺序: {[(x['type'], x['original_order']) for x in context_items]}")
+
+            # 展开分段并重新编号
+            new_idx = 1
+            for item in context_items:
+                if item['type'] == 'text':
+                    seg_info = item['seg_info']
+
+                    # 检查是否有分段
+                    if seg_info and seg_info.get('is_split') and seg_info.get('segments'):
+                        segments = seg_info['segments']
+                        logger.info(
+                            f"Text(原顺序{item['original_order']})分成{len(segments)}段，占用idx {new_idx}-{new_idx + len(segments) - 1}")
+
+                        # 每个分段单独添加
+                        for segment in segments:
+                            downstream_data['context'].append({
+                                'idx': new_idx,
+                                'type': 'text',
+                                'content': segment.get('text', '')
+                            })
+                            new_idx += 1
+                    else:
+                        # 无分段，整体添加
+                        logger.info(f"Text(原顺序{item['original_order']})无分段，占用idx {new_idx}")
+                        ocr_text = self._get_text_content(item['image'], seg_info)
+                        downstream_data['context'].append({
+                            'idx': new_idx,
+                            'type': 'text',
+                            'content': ocr_text
+                        })
+                        new_idx += 1
+
+                elif item['type'] == 'table':
+                    # 表格不分段，直接添加
+                    logger.info(f"Table(原顺序{item['original_order']})占用idx {new_idx}")
+                    downstream_data['context'].append({
+                        'idx': new_idx,
+                        'type': 'table',
+                        'content': item['image']
+                    })
+                    new_idx += 1
+
+            # ========== 2. 处理outside区域：同样的混合排序逻辑 ==========
+            outside_items = []
+
+            for item in grouped_images.get('outside', []):
+                if isinstance(item, tuple) and len(item) >= 4:
+                    img, original_order, seg_info, order_display = item
+                    original_type = seg_info.get('original_category', 'text')
+
+                    outside_items.append({
+                        'original_order': original_order,
+                        'type': original_type,
+                        'image': img,
+                        'seg_info': seg_info
+                    })
+
+            # 按原始顺序排序
+            outside_items.sort(key=lambda x: x['original_order'])
+
+            # 展开分段并重新编号
+            new_idx = 1
+            for item in outside_items:
+                if item['type'] == 'text':
+                    seg_info = item['seg_info']
+
+                    if seg_info and seg_info.get('is_split') and seg_info.get('segments'):
+                        segments = seg_info['segments']
+                        logger.info(f"Outside Text(原顺序{item['original_order']})分成{len(segments)}段")
+
+                        for segment in segments:
+                            downstream_data['outside'].append({
+                                'idx': new_idx,
+                                'type': 'text',
+                                'content': segment.get('text', '')
+                            })
+                            new_idx += 1
+                    else:
+                        ocr_text = self._get_text_content(item['image'], seg_info)
+                        downstream_data['outside'].append({
+                            'idx': new_idx,
+                            'type': 'text',
+                            'content': ocr_text
+                        })
+                        new_idx += 1
+
+                elif item['type'] == 'table':
+                    downstream_data['outside'].append({
+                        'idx': new_idx,
+                        'type': 'table',
+                        'content': item['image']
+                    })
+                    new_idx += 1
+
+            # ========== 3. 处理其他检测类型（不变） ==========
+            other_categories = [
+                'poumian', 'gongzhuang', 'hengpou', 'kezi', 'keziw',
+                'quxian', 'quxian_s', 'tuyou', 'strength', 'other_zhuangzhi'
+            ]
+
+            for category in other_categories:
+                if category in grouped_images and grouped_images[category]:
+                    for item in grouped_images[category]:
+                        if isinstance(item, Image.Image):
+                            downstream_data[category].append(item)
+                        elif isinstance(item, tuple):
+                            downstream_data[category].append(item[0])
+
+            # 处理控制点表格
+            if 'control_table' in grouped_images and grouped_images['control_table']:
+                downstream_data['control_table'] = grouped_images['control_table'][0]
+
+            # ========== 4. 统计和日志 ==========
+            stats = {}
+            for key, value in downstream_data.items():
+                if key in ['context', 'outside']:
+                    if value:
+                        type_counts = {}
+                        for item in value:
+                            t = item.get('type', 'unknown')
+                            type_counts[t] = type_counts.get(t, 0) + 1
+                        stats[key] = f"共{len(value)}项({type_counts})"
+                elif isinstance(value, list) and value:
+                    stats[key] = len(value)
+
+            logger.info(f"========== 调用下游接口数据统计 ==========")
+            logger.info(f"统计: {stats}")
+
+            # 显示context详情
+            if downstream_data['context']:
+                logger.info(f"Context详情（前10项）:")
+                for item in downstream_data['context'][:10]:
+                    content_preview = str(item.get('content', ''))[:50] if item['type'] == 'text' else '<Image>'
+                    logger.info(f"  idx={item['idx']}, type={item['type']}, content={content_preview}")
+                if len(downstream_data['context']) > 10:
+                    logger.info(f"  ... 还有 {len(downstream_data['context']) - 10} 项")
+
+            # 显示outside详情
+            if downstream_data['outside']:
+                logger.info(f"Outside详情（前5项）:")
+                for item in downstream_data['outside'][:5]:
+                    content_preview = str(item.get('content', ''))[:50] if item['type'] == 'text' else '<Image>'
+                    logger.info(f"  idx={item['idx']}, type={item['type']}, content={content_preview}")
+
+            # ========== 5. 调用下游接口 ==========
             from web.api.kz_tools_api import kz_recognize
-            result = kz_recognize(grouped_images, bucket, token)
-            result['segment_info'] = summary
-            logger.info("下游接口调用成功")
+            result = kz_recognize(downstream_data, bucket, token)
+
             return result
+
         except Exception as e:
             logger.error(f"调用下游接口失败: {str(e)}", exc_info=True)
-            return {"error": f"调用下游接口失败"}
+            return {"error": f"调用下游接口失败: {str(e)}"}

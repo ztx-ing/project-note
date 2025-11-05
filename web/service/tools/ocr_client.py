@@ -30,7 +30,8 @@ class OCRClient:
             self,
             pil_img: Image.Image,
             max_long_side: int = 2200,
-            apply_filter: bool = True
+            apply_filter: bool = True,
+            preserve_case: bool = False  # 新增参数
     ) -> List[Tuple[str, float]]:
         """
         对单张图像进行OCR识别
@@ -39,24 +40,22 @@ class OCRClient:
             pil_img: PIL图像对象
             max_long_side: 图像最大边长限制
             apply_filter: 是否应用过滤规则
+            preserve_case: 是否保留大小写（用于编号识别）
 
-        Returns:
-            List[Tuple[str, float]]: [(文本, 置信度), ...]
         """
         for retry in range(self.max_retries):
             try:
-                # 将图像转为base64
                 buffered = io.BytesIO()
                 pil_img.save(buffered, format="PNG")
                 img_base64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
 
-                # 调用OCR服务
                 response = requests.post(
                     f"{self.service_url}/ocr",
                     json={
                         'image': img_base64,
                         'max_long_side': max_long_side,
-                        'apply_filter': apply_filter
+                        'apply_filter': apply_filter,
+                        'preserve_case': preserve_case  # 传递参数
                     },
                     timeout=self.timeout
                 )
