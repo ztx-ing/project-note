@@ -26,8 +26,10 @@ from web.util.log_setting import setup_logging
 
 logger = setup_logging()
 
+# 全局配置
 CONFIG = {
-    "margin_ratio": 0.05,  # 边界扩展比例
+    # ... 其他配置保持不变 ...
+    "margin_ratio": 0.05,
     "output_dir": "temp/results",
     "max_pages": 5,
     "default_bucket": "KSC",
@@ -97,7 +99,7 @@ CONFIG = {
             "PRÜFKRAFT": "PRUEFKRAFT", "PRUFKRAFT": "PRUEFKRAFT"
         },
         "header_regex": [
-            r"\bF\s*KATEX_INLINE_OPEN\s*N\s*KATEX_INLINE_CLOSE", r"\bH\s*KATEX_INLINE_OPEN\s*MM\s*KATEX_INLINE_CLOSE"
+            r"\bF\s*\(N\)", r"\bH\s*\(MM\)"
         ]
     },
     # OCR服务配置
@@ -108,7 +110,6 @@ CONFIG = {
     },
 }
 
-# 如果配置了保存中间结果，确保目录存在
 if CONFIG['save_intermediate_results']:
     os.makedirs(CONFIG['output_dir'], exist_ok=True)
     logger.info(f"结果目录: {CONFIG['output_dir']}")
@@ -287,7 +288,6 @@ class KZSectionToolingService:
             return []
 
     def _text_contains_any(self, text: str, candidates: list, thr=80) -> bool:
-        # 使用模糊匹配容忍小错
         for c in candidates:
             if fuzz.partial_ratio(text, self._normalize(c)) >= thr:
                 return True
