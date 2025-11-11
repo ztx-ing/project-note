@@ -28,7 +28,6 @@ logger = setup_logging()
 
 # 全局配置
 CONFIG = {
-    # ... 其他配置保持不变 ...
     "margin_ratio": 0.05,
     "output_dir": "temp/results",
     "max_pages": 5,
