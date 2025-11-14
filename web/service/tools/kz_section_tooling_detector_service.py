@@ -21,7 +21,7 @@ from web.util.font_util import FontLoader
 from web.util.image_util import draw_detections
 from config import dmc_username, dmc_pwdhash, dmc_url, yolo_url, kz_file_limit_size, kz_heartbeat_interval
 # from web.util.dmc_util import DmcUtil
-from web.api.kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
+from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
 from web.util.gpt4o_pics import is_url
 from web.util.log_setting import setup_logging
 
@@ -986,7 +986,7 @@ class KZSectionToolingService:
 
     def _get_file_size_with_retry(self, dmcutil, dmc_id, bucket, max_retries=3):
         """获取文件大小（带重试）"""
-        from web.api.kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil as NewDmcUtil
+        from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil as NewDmcUtil
 
         logger.info(f"尝试获取文件信息: dmc_id={dmc_id}, bucket={bucket}")
 
