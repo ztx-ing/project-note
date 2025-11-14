@@ -20,7 +20,8 @@ from web.service.tools.ocr_client import OCRClient
 from web.util.font_util import FontLoader
 from web.util.image_util import draw_detections
 from config import dmc_username, dmc_pwdhash, dmc_url, yolo_url, kz_file_limit_size, kz_heartbeat_interval
-from web.util.dmc_util import DmcUtil
+# from web.util.dmc_util import DmcUtil
+from web.api.kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
 from web.util.gpt4o_pics import is_url
 from web.util.log_setting import setup_logging
 
@@ -319,12 +320,19 @@ class KZSectionToolingService:
         bucket = bucket or self.config["default_bucket"]
         download_url = dmc_id if is_url(dmc_id) else f"{dmc_url}/api/dmc/v2/file/{bucket}/preview/{dmc_id}"
         logger.info(f"下载URL: {download_url}")
+        logger.info(f"使用bucket: {bucket}")  # 添加日志
+
         try:
-            response = requests.get(download_url)
+            # 添加禁用代理
+            response = requests.get(
+                download_url,
+                proxies={'http': None, 'https': None},  # 禁用代理
+                timeout=30
+            )
             if response.status_code == 200:
                 logger.info(f"文件下载成功, 大小: {len(response.content)} 字节")
                 return response.content
-            logger.error(f"文件下载失败, 状态码: {response.status_code}")
+            logger.error(f"文件下载失败, 状态码: {response.status_code}, 响应: {response.text}")
         except Exception as e:
             logger.error(f"下载文件时出错: {str(e)}")
         return None
@@ -390,7 +398,17 @@ class KZSectionToolingService:
         return False
 
     def _process_pdf_common(self, pdf_content, session_id, bucket, token):
-        images = self.pdf_to_images(pdf_content, self.config['max_pages'])
+        # 在这里加个判断
+        if pdf_content[:4] == b'%PDF':
+            # PDF流程
+            images = self.pdf_to_images(pdf_content, self.config['max_pages'])
+        else:
+            # 图片流程
+            img = Image.open(io.BytesIO(pdf_content))
+            if img.mode != 'RGB':
+                img = img.convert('RGB')
+            images = [img]
+        # images = self.pdf_to_images(pdf_content, self.config['max_pages'])
         if not images: return {"success": False, "message": "PDF转换图像失败"}
 
         detections = self.detect_all_components(images, session_id)
@@ -906,10 +924,13 @@ class KZSectionToolingService:
         bucket = request_data.get("bucket", self.config["default_bucket"])
         token = request.headers.get("token")
 
+        logger.info(f"请求参数: dmc_id={dmc_id}, bucket={bucket}")  # 添加日志
+
+
         def generate_events():
             try:
                 # 检查文件大小
-                dmcutil = DmcUtil(dmc_username, dmc_pwdhash)
+                dmcutil = DmcUtil()
                 file_size = self._get_file_size_with_retry(dmcutil, dmc_id, bucket)
 
                 if file_size == -1:
@@ -965,18 +986,39 @@ class KZSectionToolingService:
 
     def _get_file_size_with_retry(self, dmcutil, dmc_id, bucket, max_retries=3):
         """获取文件大小（带重试）"""
+        from web.api.kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil as NewDmcUtil
+
+        logger.info(f"尝试获取文件信息: dmc_id={dmc_id}, bucket={bucket}")
+
+        # 使用新版本的DmcUtil
+        try:
+            new_dmcutil = NewDmcUtil()
+            token = new_dmcutil.token
+        except Exception as e:
+            logger.error(f"初始化DmcUtil失败: {e}")
+            return -1
+
         for retry in range(max_retries):
             try:
-                response_fileinfo = dmcutil.get_file_info(
-                    dmcutil.get_user_token(), dmc_id, bucket
-                )
-                response_fileinfo = response_fileinfo.json()
-                if response_fileinfo.get("code") == 200:
-                    file_size = response_fileinfo.get("data", {}).get("size", -1)
+                response_fileinfo = new_dmcutil.get_file_info(token, dmc_id, bucket)
+                response_data = response_fileinfo.json()
+
+                logger.info(f"第{retry + 1}次获取文件信息，状态码: {response_fileinfo.status_code}")
+                logger.debug(f"响应内容: {response_data}")
+
+                if response_data.get("code") == 200:
+                    file_size = response_data.get("data", {}).get("size", -1)
                     if file_size != -1:
+                        logger.info(f"成功获取文件大小: {file_size} bytes")
                         return file_size
+                else:
+                    logger.warning(f"DMC返回错误: {response_data.get('message')}")
             except Exception as e:
                 logger.warning(f"第{retry + 1}次获取文件大小失败: {e}")
+                import traceback
+                traceback.print_exc()
+
+        logger.error(f"多次重试后仍无法获取文件大小")
         return -1
 
     def _format_sse_event(self, session_id, event_type, data):
