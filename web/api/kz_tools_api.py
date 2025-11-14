@@ -6,8 +6,11 @@ import base64
 import requests
 from web.service.tools.kz_section_tooling_detector_service import KZSectionToolingService
 import io
+
+from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
+# from web.util.dmc_util import DmcUtil
 from web.util.log_setting import setup_logging
-from web.service.isv_image_ocr.dmc_util import DmcUtil
+
 from config import iam_url, iam_token_analyze, iam_app_token
 logger = setup_logging()
 kz = Blueprint('kz', __name__)
@@ -156,12 +159,17 @@ def kz_kezi(pic,bucket,token):
             "data": str(e)
         }
         return result
-def kz_table(pic):
+def kz_table(context_data,bucket,token):
+    pic=context_data.get("content")
     buffered = io.BytesIO()
     pic.save(buffered, format="PNG")
     img_bytes = buffered.getvalue()
     pic_b64 = base64.b64encode(img_bytes).decode('utf-8')
+
     try:
+        file_name = '表格'
+        tenantId = get_tenantId(token)
+        dmc_res = DmcUtil().upload_file(bucket, file_name, buffered, tenantId)
         sys = """
         你是一款专业的图像识别模型。请你识别输入图像，忽略图像的风格和样式，准确呈现图像内容，识别过程中不要有多余的说明。
         """
@@ -173,10 +181,9 @@ def kz_table(pic):
         """
         vl_chat_manager = VLChatManager()
         res = vl_chat_manager.get_response(sys, prompt, pic_b64, "openchat")
-        result={
-            "content": res
-        }
-        return result
+        context_data["content"]=res
+        context_data["table_dmc_id"]=dmc_res
+        return context_data
     except Exception as e:
         result = {
             "success": False,
@@ -210,16 +217,17 @@ def kz_text_paragraph(pic):
 
 def kz_recognize(data,bucket,token):
     # 获取数据
-    sp_datas,gz_datas,hp_datas,qx_datas,kezi_datas,tb_datas,txt_datas,out_datas =(
+    sp_datas,gz_datas,hp_datas,qx_datas,kezi_datas,context_datas,out_datas =(
     data.get("poumian", []),
     data.get("gongzhuang", []),
     data.get("hengpou", []),
     data.get("quxian", []),
     data.get("kezi", [])+data.get("keziw", []),
-    data.get("table", []),
-    data.get("text", []),
+    data.get("context",[]),
     data.get("outside", [])
     )
+
+
     try:
         sp_list=[]
         if len(sp_datas)>0:
@@ -251,18 +259,16 @@ def kz_recognize(data,bucket,token):
                 kezi_res=kz_kezi(kezi_data,bucket,token)
                 kezi_list.append(kezi_res)
         logger.info("刻字信息解析完成")
-        tb_list=[]
-        if len(tb_datas)>0:
-            for tb_data in tb_datas:
-                tb_res=kz_table(tb_data)
-                tb_list.append(tb_res)
-        logger.info("表格解析完成")
-        txt_list=[]
-        if len(txt_datas)>0:
-            for txt_data in txt_datas:
-                tb_res=kz_table(txt_data)
-                txt_list.append(tb_res)
-        logger.info("文本段落解析完成")
+        context_list=[]
+        if len(context_datas)>0:
+            for context_data in context_datas:
+                if context_data.get("type")=="table":
+                    context_res=kz_table(context_data,bucket,token)
+                else:
+                    context_res=context_data
+                context_list.append(context_res)
+        context_list.sort(key=lambda x: x["idx"])
+        logger.info("段落表格類解析完成")
         out_list=[]
         if len(out_datas)>0:
             for out_data in out_datas:
@@ -279,8 +285,7 @@ def kz_recognize(data,bucket,token):
                     }
                 ],
                 "engraving_position": kezi_list,
-                "text": txt_list,
-                "table": tb_list
+                "context":context_list
             },
             "outside_range": {
                 "table": out_list
@@ -301,10 +306,10 @@ def drawing():
     return detector_service.process_detection_request(request)
 
 
-# @kz.route('/detect_components_img', methods=['POST'])
-# def detect_components_img():
-#     detector_service = KZSectionToolingService()
-#     return detector_service.post_process_img(request)
+@kz.route('/detect_components_pdf', methods=['POST'])
+def detect_components_img():
+    detector_service = KZSectionToolingService()
+    return detector_service.post_process_pdf(request)
 
 def encode_image(image_path):
     with open(image_path, "rb") as image_file:

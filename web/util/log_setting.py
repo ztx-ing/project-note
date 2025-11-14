@@ -8,8 +8,8 @@ def setup_logging():
     if logger.hasHandlers():
         return logger
 
-    # 设置日志级别为INFO
-    logger.setLevel(logging.INFO)
+    # 设置日志级别（这里是 DEBUG，你可以根据需要调整为其他级别）
+    logger.setLevel(logging.DEBUG)
 
     # 创建一个处理器，这里选择输出到控制台
     console_handler = logging.StreamHandler()
@@ -21,10 +21,4 @@ def setup_logging():
     # 将处理器添加到日志记录器中
     logger.addHandler(console_handler)
 
-    # 抑制第三方库的详细日志
-    logging.getLogger("openai").setLevel(logging.WARNING)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("urllib3").setLevel(logging.WARNING)
-    logging.getLogger("requests").setLevel(logging.WARNING)
-    
     return logger

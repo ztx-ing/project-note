@@ -1,0 +1,291 @@
+﻿import base64
+import json
+import os
+import re
+import traceback
+from pathlib import Path
+from typing import List
+from tqdm import tqdm
+import requests
+from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
+from web.api.kz_api_zixuan.kz_tech_pdfparse.ocr_api import VLChatManager
+
+from util.log_setting.log_setting import setup_logging
+from config import (
+    kz_parse_url as PARSE_URL,
+    kz_img_temp_path as img_temp_path,
+
+)
+
+logger = setup_logging()
+# from flask import Blueprint, request
+
+
+# ================== 未来写进环境变量 ==================
+# 文档解析服务地址
+
+base_dir = Path.cwd()
+dmcutil = DmcUtil()
+
+
+def upload_pdf_file(pdf_path: str, output_dir: str, retry=3):
+    """
+    上传单个PDF文件并指定解析结果输出路径，仅在服务端响应后决定是否重试 [[3]]
+    :param pdf_path: PDF文件路径 [[5]]
+    :param output_dir: 解析结果输出目录
+    :param retry: 最大重试次数
+    :return: 解析结果或错误信息
+    """
+    file_name = Path(pdf_path).name
+    logger.info(f"开始上传文件: {file_name}，输出路径: {output_dir}")
+
+    for attempt in range(1, retry + 1):
+        try:
+            # 文件读取与表单构建
+            with open(pdf_path, "rb") as f:
+                files = [
+                    ("files", (file_name, f.read(), "application/pdf"))
+                ]  # 文件上传格式 [[9]]
+
+            # 表单参数配置（新增output_dir）
+            data = {
+                "output_dir": output_dir,  # 传递输出路径
+                "lang_list": "en",
+                "backend": "pipeline",
+                "parse_method": "auto",
+                "formula_enable": "True",
+                "table_enable": "True",
+                "return_md": "False",  # 请求Markdown内容
+                "return_middle_json": "False",  # 请求中间JSON
+                "return_model_output": "False",
+                "return_content_list": "True",
+                "return_images": "True",
+            }
+            logger.info(f"即将向服务器发起文件解析请求")
+            # 发送POST请求（设置更长超时时间，避免频繁超时）
+            response = requests.post(
+                PARSE_URL, data=data, files=files, timeout=3600  # 增加超时时间 [[5]]
+            )
+
+            # 仅对服务端响应进行状态码判断
+            if response.status_code == 200:
+                logger.info(f"文件 {file_name} 解析成功，结果已保存至: {output_dir}")
+                return response.json()
+            else:
+                logger.info(
+                    f"服务端返回错误（状态码: {response.status_code}），响应内容: {response.text}"
+                )
+                if attempt < retry:
+                    logger.info(
+                        f"第 {attempt} 次失败，准备重试（剩余 {retry - attempt} 次）"
+                    )
+                else:
+                    logger.info(f"文件 {file_name} 达到最大重试次数")
+                    return {"error": f"Server error: {response.status_code}"}
+
+        except requests.exceptions.Timeout:
+            # 超时直接终止重试
+            logger.info(f"请求超时，终止重试（文件: {file_name}）")
+            return {"error": "Request timeout"}
+        except requests.exceptions.RequestException as e:
+            # 其他网络异常（如连接失败），继续重试
+            logger.info(f"请求异常 ({file_name}): {str(e)}")
+            if attempt < retry:
+                logger.info(
+                    f"第 {attempt} 次失败，准备重试（剩余 {retry - attempt} 次）"
+                )
+            else:
+                logger.info(f"文件 {file_name} 达到最大重试次数")
+                return {"error": str(e)}
+
+
+def save_base64_image(encoded_str, output_path):
+    """
+    将Base64编码的图片转换为文件并保存到本地
+    参数:
+        encoded_str (str): 包含前缀的图片Base64编码字符串
+        output_path (str): 图片保存的完整路径（包括文件名和扩展名）
+    """
+    # 去除Base64编码中的图片类型前缀
+    cleaned_str = re.sub(r"^data:image/\w+;base64,", "", encoded_str)
+
+    try:
+        # 解码Base64字符串为字节流
+        decoded_bytes = base64.b64decode(cleaned_str)
+
+        # 将字节流写入文件
+        with open(output_path, "wb") as f:
+            f.write(decoded_bytes)
+
+        print(f"图片已成功保存至: {output_path}")
+
+    except base64.binascii.Error:
+        print("错误: 无效的Base64编码")
+    except IOError as e:
+        print(f"文件写入错误: {e}")
+    except Exception as e:
+        print(f"处理过程中发生错误: {e}")
+
+
+def process_content(content_list: List[dict], images: dict, bucket):
+    ocr_api = VLChatManager()
+    sys = """
+    """
+
+    prompt = """Extract the text from the above document, as you would read it naturally. Tables are returned in Markdown format. Formulas are output according to Unicode+Markdown rules, disabling LaTeX.If you encounter a subscript, do not use the <sub>12</sub> tag, just use (12) instead. Any extraneous instructions and HTML tags are strictly prohibited."""
+
+    # 暂存base64解码后的jpg图片文件
+
+    content_modify_end = []
+    try:
+        # 可能存在img_path为空情况，需另外处理。如：{\n \"type\": \"table\",\n \"img_path\": \"\",\n
+        # \"table_caption\": [\n \"表 2 零部件明细表\"\n],\n \"table_footnote\": [],\n \"page_idx\": 5\n},
+        for idx, item in enumerate(tqdm(content_list, desc='Processing')):
+            content_item = {
+                "id": str(idx),
+                "page_idx": str(item["page_idx"]),
+                "type": item["type"],
+                "level": "",
+                "content": "",
+                "caption": [],
+                "footnote": [],
+            }
+            # 发现极小概率出现img_path为空的情况
+            if item["type"] == "image":
+                content_item["caption"] = item["image_caption"]
+                content_item["footnote"] = item["image_footnote"]
+                # 处理图片路径为空的情况
+                if item["img_path"] == "":
+                    continue
+                image_url = Path(item["img_path"])
+                image_url_name = image_url.name
+                try:
+                    image_code = images[image_url_name]
+                    # 解码base64图片并存库
+                    img_temp_all_path = os.path.join(img_temp_path, image_url_name)
+                    os.makedirs(img_temp_path, exist_ok=True)
+                    save_base64_image(image_code, img_temp_all_path)
+                    dmc_id = dmcutil.upload_file(
+                        bucket, image_url.stem, img_temp_all_path
+                    )
+                    content_item["content"] = dmc_id
+                except Exception as e:
+                    content_item["content"] = ""
+            elif item["type"] == "table":
+                content_item["caption"] = item["table_caption"]
+                content_item["footnote"] = item["table_footnote"]
+                # content_item["content"] = item["table_body"]
+                # 处理图片路径为空的情况
+                if item["img_path"] == "":
+                    continue
+                table_image_url = Path(item["img_path"])
+                table_image_url = table_image_url.name
+                try:
+                    table_image_code = images.get(table_image_url, "")
+                    response = ocr_api.get_response(
+                        sys=sys, prompt=prompt, pic_url=table_image_code
+                    )
+                    # 凯众增加拼接逻辑
+                    if idx == 0:
+                        pass
+                    else:
+                        if content_modify_end[-1].get("type") == "text":
+                            res_content = content_modify_end[-1].get("content") + response
+                        else:
+                            res_content = response
+
+                    content_item["content"] = res_content
+                except Exception as e:
+                    content_item["content"] = ""
+            elif item["type"] == "text":
+                content_item["content"] = item["text"]
+                if "text_level" in item:
+                    content_item["level"] = item["text_level"]
+            elif item["type"] == "equation":
+                content_item["content"] = item["text"]
+            content_modify_end.append(content_item)
+
+        # 内容处理结束后删除本地残留的base64解码jpg文件，删除该路径下所有文件
+        for file in Path(img_temp_path).glob("*"):
+            if file.is_file():
+                try:
+                    file.unlink()
+                except Exception as e:
+                    print(f"删除文件 {file} 失败: {e}")
+    except Exception as e:
+        print(e)
+        print(traceback.format_exc())
+    return content_modify_end
+
+
+def delete_pdf_files(pdf_path: str) -> None:
+    """
+    删除指定路径的PDF文件
+    参数:
+        pdf_paths: 包含PDF文件路径的列表
+    """
+    try:
+        # 检查文件是否存在
+        if os.path.exists(pdf_path):
+            # 直接删除文件，不再检查扩展名
+            os.remove(pdf_path)
+            # print(f"成功删除文件: {pdf_path}")
+    except Exception as e:
+        print(f"删除文件 {pdf_path} 时出错: {str(e)}")
+
+
+def process_pdf(pdf_path: str, bucket: str, output_dir: str):
+    # 处理单个文件
+    result = upload_pdf_file(pdf_path, output_dir)
+
+    # 创建 Path 对象处理文件名
+    path_obj = Path(pdf_path)
+    file_name = path_obj.stem
+
+    # 解析处理结果
+    content_list = result["results"][file_name]["content_list"]
+    content_list = json.loads(content_list)
+    images = result["results"][file_name]["images"]
+    processed_result = process_content(content_list, images, bucket)
+
+    # 保存结果到JSON
+    # save_dict_to_json(
+    #     processed_result,
+    #     "D:\\py_project\\zalei_test\\multithread_parse_api\\output\\result1.json",
+    # )
+
+    # 删除处理后的源文件
+    delete_pdf_files(pdf_path=pdf_path)
+
+    return processed_result
+
+
+def save_dict_to_json(data_dict, file_path):
+    try:
+        # 确保目录存在
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+
+        # 写入JSON文件
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(data_dict, f, ensure_ascii=False, indent=4)
+
+        print(f"JSON文件已成功保存到: {file_path}")
+        return True
+
+    except (TypeError, PermissionError) as e:
+        print(f"保存失败: {e}")
+        return False
+
+
+# 主程序入口
+if __name__ == "__main__":
+    input_file_path = (
+            base_dir
+            / r"app\api\tools\data\input\EP061_TRS_A19-10027_003_EP061（DiSus-X）缓冲体设计开发要求.pdf"
+    )
+    # 批量文件路径列表（示例）
+    pdf_files = input_file_path
+    # 自定义服务器输出目录（用户只需修改此处）
+    OUTPUT_DIR = "/home/develop/DocumentParse/MinerU/output"  # 可配置输出路径 [[5]]
+    # 执行批量调用（传递自定义输出目录）
+    all_results = process_pdf(pdf_files, bucket="KSC", output_dir=OUTPUT_DIR)

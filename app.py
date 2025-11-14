@@ -12,7 +12,7 @@ from web.request.TenantTokenUtil import getToken, getRealAuthApp
 from web.request.iam_verify_service import VerifyIam
 from web.util.message import get_message
 # kz接口
-from kz_api.kz_tech_pdfparse.kz_tech import kz_tech
+from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_tech import kz_tech
 
 app = Flask(__name__)
 app.logger.setLevel(logging.INFO)
