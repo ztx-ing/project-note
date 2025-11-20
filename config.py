@@ -66,9 +66,9 @@ redis_host = os.getenv('redis_host')
 redis_port = int(os.getenv('redis_port', 6379))
 
 redis_max_connections = int(os.getenv('redis_max_connections'))
-redis_db = int(os.getenv('redis_db'),0)
-redis_socket_connect_timeout = int(os.getenv('redis_socket_connect_timeout'))
-redis_key_ex_time = int(os.getenv('redis_key_ex_time'),30)
+redis_db = int(os.getenv('redis_db',0))
+redis_socket_connect_timeout = int(os.getenv('redis_socket_connect_timeout',30))
+redis_key_ex_time = int(os.getenv('redis_key_ex_time',30))
 redis_password = os.getenv('redis_password')
 
 
@@ -146,3 +146,4 @@ kz_vl_model = os.getenv("kz_vl_model", "http://172.16.30.190:8000/v1")
 kz_tech_model = os.getenv("kz_tech_model", "http://172.16.30.191:8001/v1")
 kz_parse_url = os.getenv("kz_parse_url", "http://222.190.136.170:18006/file_parse")
 kz_img_temp_path = os.getenv("kz_img_temp_path", '/kai_wis_ai_backend/app/api/tools/kz_tech_pdfparse/input/img_temp')
+# kz_ocr_url = os.getenv("ocr_service_url","http://172.16.30.194:5001")

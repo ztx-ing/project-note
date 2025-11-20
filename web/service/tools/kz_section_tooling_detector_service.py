@@ -104,7 +104,7 @@ CONFIG = {
     },
     # OCR服务配置
     "ocr_service": {
-        "url": os.environ.get('OCR_SERVICE_URL', 'http://localhost:5001'),
+        "url": os.environ.get('ocr_service_url', 'http://localhost:5001'),
         "timeout": int(os.environ.get('OCR_TIMEOUT', '30')),
         "max_retries": int(os.environ.get('OCR_MAX_RETRIES', '3')),
     },
@@ -1264,6 +1264,7 @@ class KZSectionToolingService:
 
             # ========== 5. 调用下游接口 ==========
             from web.api.kz_tools_api import kz_recognize
+            print(downstream_data)
             result = kz_recognize(downstream_data, bucket, token)
 
             return result
