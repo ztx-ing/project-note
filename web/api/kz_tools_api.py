@@ -216,65 +216,162 @@ def kz_text_paragraph(pic):
         return result
 
 
-def kz_recognize(data,bucket,token):
-    # 获取数据
-    sp_datas,gz_datas,hp_datas,qx_datas,kezi_datas,context_datas,out_datas =(
-    data.get("poumian", []),
-    data.get("gongzhuang", []),
-    data.get("hengpou", []),
-    data.get("quxian", []),
-    data.get("kezi", [])+data.get("keziw", []),
-    data.get("context",[]),
-    data.get("outside", [])
-    )
-
+def kz_recognize(data, bucket, token):
+    """
+    增强版：包含详细日志和错误处理
+    """
+    # 初始化返回结构
+    debug_info = []  # 收集调试信息
 
     try:
-        sp_list=[]
-        if len(sp_datas)>0:
-            for sp_data in sp_datas:
-                sp_res=kz_sp(sp_data)
-                sp_list.append(sp_res)
-        logger.info("竖剖图解析完成")
-        gz_list=[]
-        if len(gz_datas)>0:
-            for gz_data in gz_datas:
-                gz_res=kz_gz(gz_data)
-                gz_list.append(gz_res)
-        logger.info("工装图解析完成")
-        hp_list=[]
-        if len(hp_datas)>0:
-            for hp_data in hp_datas:
-                hp_res=kz_hp(hp_data)
-                hp_list.append(hp_res)
-        logger.info("横剖图解析完成")
-        qx_list=[]
-        if len(qx_datas)>0:
-            for qx_data in qx_datas:
-                qx_res=kz_qx(qx_data)
-                qx_list+=qx_res
-        logger.info("曲线图解析完成")
-        kezi_list=[]
-        if len(kezi_datas)>0:
-            for kezi_data in kezi_datas:
-                kezi_res=kz_kezi(kezi_data,bucket,token)
-                kezi_list.append(kezi_res)
-        logger.info("刻字信息解析完成")
-        context_list=[]
-        if len(context_datas)>0:
-            for context_data in context_datas:
-                if context_data.get("type")=="table":
-                    context_res=kz_table(context_data,bucket,token)
-                else:
-                    context_res=context_data
-                context_list.append(context_res)
-        context_list.sort(key=lambda x: x["idx"])
-        logger.info("段落表格類解析完成")
-        out_list=[]
-        if len(out_datas)>0:
-            for out_data in out_datas:
-                out_res=kz_table({"content": out_data["image"]}, bucket, token)
-                out_list.append(out_res)
+        # 1. 数据获取和验证
+        logger.info("========== kz_recognize 开始处理 ==========")
+        debug_info.append("开始处理")
+
+        sp_datas = data.get("poumian", [])
+        gz_datas = data.get("gongzhuang", [])
+        hp_datas = data.get("hengpou", [])
+        qx_datas = data.get("quxian", [])
+        kezi_datas = data.get("kezi", []) + data.get("keziw", [])
+        context_datas = data.get("context", [])
+        out_datas = data.get("outside", [])
+
+        logger.info(f"数据统计: 竖剖{len(sp_datas)}个, 工装{len(gz_datas)}个, "
+                    f"横剖{len(hp_datas)}个, 曲线{len(qx_datas)}个, "
+                    f"刻字{len(kezi_datas)}个, context{len(context_datas)}个, "
+                    f"outside{len(out_datas)}个")
+        debug_info.append(f"数据数量: sp={len(sp_datas)}, gz={len(gz_datas)}, hp={len(hp_datas)}")
+
+        # 2. 竖剖图处理
+        sp_list = []
+        if len(sp_datas) > 0:
+            for i, sp_data in enumerate(sp_datas):
+                try:
+                    logger.info(f"处理竖剖图 {i + 1}/{len(sp_datas)}")
+                    sp_res = kz_sp(sp_data)
+                    sp_list.append(sp_res)
+                    logger.info(f"竖剖图{i + 1}处理成功: {sp_res}")
+                except Exception as e:
+                    logger.error(f"竖剖图{i + 1}处理失败: {str(e)}")
+                    debug_info.append(f"竖剖图{i + 1}失败: {str(e)}")
+                    sp_list.append({"error": f"竖剖图{i + 1}处理失败: {str(e)}"})
+        logger.info(f"竖剖图解析完成，共{len(sp_list)}个结果")
+
+        # 3. 工装图处理
+        gz_list = []
+        if len(gz_datas) > 0:
+            for i, gz_data in enumerate(gz_datas):
+                try:
+                    logger.info(f"处理工装图 {i + 1}/{len(gz_datas)}")
+                    gz_res = kz_gz(gz_data)
+                    gz_list.append(gz_res)
+                    logger.info(f"工装图{i + 1}处理成功: {gz_res}")
+                except Exception as e:
+                    logger.error(f"工装图{i + 1}处理失败: {str(e)}")
+                    debug_info.append(f"工装图{i + 1}失败: {str(e)}")
+                    gz_list.append({"error": f"工装图{i + 1}处理失败: {str(e)}"})
+        logger.info(f"工装图解析完成，共{len(gz_list)}个结果")
+
+        # 4. 横剖图处理
+        hp_list = []
+        if len(hp_datas) > 0:
+            for i, hp_data in enumerate(hp_datas):
+                try:
+                    logger.info(f"处理横剖图 {i + 1}/{len(hp_datas)}")
+                    hp_res = kz_hp(hp_data)
+                    hp_list.append(hp_res)
+                    logger.info(f"横剖图{i + 1}处理成功: {hp_res}")
+                except Exception as e:
+                    logger.error(f"横剖图{i + 1}处理失败: {str(e)}")
+                    debug_info.append(f"横剖图{i + 1}失败: {str(e)}")
+                    hp_list.append({"error": f"横剖图{i + 1}处理失败: {str(e)}"})
+        logger.info(f"横剖图解析完成，共{len(hp_list)}个结果")
+
+        # 5. 曲线图处理
+        qx_list = []
+        if len(qx_datas) > 0:
+            for i, qx_data in enumerate(qx_datas):
+                try:
+                    logger.info(f"处理曲线图 {i + 1}/{len(qx_datas)}")
+                    qx_res = kz_qx(qx_data)
+                    if isinstance(qx_res, list):
+                        qx_list.extend(qx_res)
+                    else:
+                        qx_list.append(qx_res)
+                    logger.info(f"曲线图{i + 1}处理成功: {qx_res}")
+                except Exception as e:
+                    logger.error(f"曲线图{i + 1}处理失败: {str(e)}")
+                    debug_info.append(f"曲线图{i + 1}失败: {str(e)}")
+                    qx_list.append({"error": f"曲线图{i + 1}处理失败: {str(e)}"})
+        logger.info(f"曲线图解析完成，共{len(qx_list)}个结果")
+
+        # 6. 刻字信息处理
+        kezi_list = []
+        if len(kezi_datas) > 0:
+            for i, kezi_data in enumerate(kezi_datas):
+                try:
+                    logger.info(f"处理刻字图 {i + 1}/{len(kezi_datas)}")
+                    kezi_res = kz_kezi(kezi_data, bucket, token)
+                    kezi_list.append(kezi_res)
+                    logger.info(f"刻字图{i + 1}处理成功: {kezi_res}")
+                except Exception as e:
+                    logger.error(f"刻字图{i + 1}处理失败: {str(e)}")
+                    debug_info.append(f"刻字图{i + 1}失败: {str(e)}")
+                    kezi_list.append({"error": f"刻字图{i + 1}处理失败: {str(e)}"})
+        logger.info(f"刻字信息解析完成，共{len(kezi_list)}个结果")
+
+        # 7. Context处理（包含表格）
+        context_list = []
+        if len(context_datas) > 0:
+            for i, context_data in enumerate(context_datas):
+                try:
+                    logger.info(f"处理context {i + 1}/{len(context_datas)}, 类型: {context_data.get('type')}")
+                    if context_data.get("type") == "table":
+                        context_res = kz_table(context_data, bucket, token)
+                    else:
+                        context_res = context_data
+                    context_list.append(context_res)
+                    logger.info(f"context{i + 1}处理成功，idx={context_data.get('idx')}")
+                except Exception as e:
+                    logger.error(f"context{i + 1}处理失败: {str(e)}")
+                    debug_info.append(f"context{i + 1}失败: {str(e)}")
+                    context_data["error"] = f"处理失败: {str(e)}"
+                    context_list.append(context_data)
+
+        # 排序
+        try:
+            context_list.sort(key=lambda x: x.get("idx", 0))
+            logger.info(f"context排序完成")
+        except Exception as e:
+            logger.error(f"context排序失败: {str(e)}")
+            debug_info.append(f"context排序失败: {str(e)}")
+
+        logger.info(f"段落表格解析完成，共{len(context_list)}个结果")
+
+        # 8. Outside处理
+        out_list = []
+        if len(out_datas) > 0:
+            for i, out_data in enumerate(out_datas):
+                try:
+                    logger.info(f"处理outside {i + 1}/{len(out_datas)}")
+                    # 修复：正确处理参数
+                    if isinstance(out_data, dict):
+                        if "image" in out_data:
+                            out_res = kz_table({"content": out_data["image"]}, bucket, token)
+                        else:
+                            out_res = kz_table({"content": out_data}, bucket, token)
+                    else:
+                        out_res = kz_table({"content": out_data}, bucket, token)
+                    out_list.append(out_res)
+                    logger.info(f"outside{i + 1}处理成功")
+                except Exception as e:
+                    logger.error(f"outside{i + 1}处理失败: {str(e)}")
+                    debug_info.append(f"outside{i + 1}失败: {str(e)}")
+                    out_list.append({"error": f"outside{i + 1}处理失败: {str(e)}"})
+        logger.info(f"Outside解析完成，共{len(out_list)}个结果")
+
+        # 9. 组装最终结果
+        logger.info("开始组装最终结果...")
         all_res = {
             "within_range": {
                 "vertical_section_drawing": sp_list,
@@ -286,18 +383,44 @@ def kz_recognize(data,bucket,token):
                     }
                 ],
                 "engraving_position": kezi_list,
-                "context":context_list
+                "context": context_list
             },
             "outside_range": {
                 "table": out_list
             }
         }
+
+        # 添加调试信息（开发阶段使用）
+        if debug_info:
+            all_res["debug_info"] = debug_info
+
+        logger.info("========== kz_recognize 处理完成 ==========")
+        logger.info(f"返回结果预览: {str(all_res)[:500]}...")  # 只打印前500字符
+
         return all_res
+
     except Exception as e:
+        import traceback
+        error_detail = traceback.format_exc()
+        logger.error(f"kz_recognize 总体错误: {str(e)}")
+        logger.error(f"错误堆栈:\n{error_detail}")
+
+        # 返回详细的错误信息
         result = {
             "success": False,
             "message": "解析错误，/kz/recognize",
-            "data": ""
+            "error": str(e),
+            "error_detail": error_detail,
+            "debug_info": debug_info,
+            "data_stats": {
+                "sp_count": len(data.get("poumian", [])),
+                "gz_count": len(data.get("gongzhuang", [])),
+                "hp_count": len(data.get("hengpou", [])),
+                "qx_count": len(data.get("quxian", [])),
+                "kezi_count": len(data.get("kezi", []) + data.get("keziw", [])),
+                "context_count": len(data.get("context", [])),
+                "outside_count": len(data.get("outside", []))
+            }
         }
         return result
 
