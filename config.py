@@ -65,7 +65,7 @@ kz_img_temp_path = os.getenv("kz_img_temp_path", '/kai_wis_ai_backend/app/api/to
 redis_host = os.getenv('redis_host')
 redis_port = int(os.getenv('redis_port', 6379))
 
-redis_max_connections = int(os.getenv('redis_max_connections'))
+redis_max_connections = int(os.getenv('redis_max_connections',10))
 redis_db = int(os.getenv('redis_db',0))
 redis_socket_connect_timeout = int(os.getenv('redis_socket_connect_timeout',30))
 redis_key_ex_time = int(os.getenv('redis_key_ex_time',30))
