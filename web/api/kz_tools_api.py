@@ -169,6 +169,7 @@ def kz_table(context_data,bucket,token):
     try:
         file_name = '表格'
         tenantId = get_tenantId(token)
+        buffered.seek(0)  # ✅ 添加这行，重置指针位置
         dmc_res = DmcUtil().upload_file(bucket, file_name, buffered, tenantId)
         sys = """
         你是一款专业的图像识别模型。请你识别输入图像，忽略图像的风格和样式，准确呈现图像内容，识别过程中不要有多余的说明。
@@ -272,7 +273,7 @@ def kz_recognize(data,bucket,token):
         out_list=[]
         if len(out_datas)>0:
             for out_data in out_datas:
-                out_res=kz_table(out_data["image"])
+                out_res=kz_table({"content": out_data["image"]}, bucket, token)
                 out_list.append(out_res)
         all_res = {
             "within_range": {
