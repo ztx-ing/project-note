@@ -326,7 +326,6 @@ class KZSectionToolingService:
             # 添加禁用代理
             response = requests.get(
                 download_url,
-                proxies={'http': None, 'https': None},  # 禁用代理
                 timeout=30
             )
             if response.status_code == 200:
