@@ -15,7 +15,7 @@ steps:
         from_secret: dockerUsername
       password:
         from_secret: dockerPassword
-      repo: registry.digiwincloud.com.cn/teamcloud/doc_recognition
+      repo: registry.digiwincloud.com.cn/teamcloud/doc_recognition2
       registry: registry.digiwincloud.com.cn
       experimental: true
     volumes:
