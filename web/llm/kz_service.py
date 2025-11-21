@@ -1,5 +1,11 @@
 from openai import OpenAI
 from config import kz_vl_model
+import os
+# 清理可能导致OpenAI客户端问题的代理环境变量
+proxy_vars = ['http_proxy', 'https_proxy', 'HTTP_PROXY', 'HTTPS_PROXY',
+              'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY']
+for var in proxy_vars:
+    os.environ.pop(var, None)
 
 
 class VLChatManager:

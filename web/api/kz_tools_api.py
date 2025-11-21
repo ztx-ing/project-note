@@ -1,7 +1,41 @@
 # from Crypto.SelfTest.Cipher.test_CFB import file_name
 from flask import Blueprint, request, Response
 import json
-from web.llm.kz_service import VLChatManager
+import os
+import sys
+
+# ==================== 启动日志 ====================
+print("=" * 100)
+print("kz_tools_api.py 开始加载")
+print(f"Python版本: {sys.version}")
+print(f"当前工作目录: {os.getcwd()}")
+print(f"环境变量中的代理设置:")
+for key in os.environ:
+    if 'proxy' in key.lower():
+        print(f"  {key} = {os.environ[key]}")
+print("=" * 100)
+
+# 清理代理环境变量
+proxy_count = 0
+for key in list(os.environ.keys()):
+    if 'proxy' in key.lower():
+        del os.environ[key]
+        proxy_count += 1
+        print(f"已清理环境变量: {key}")
+if proxy_count > 0:
+    print(f"总共清理了 {proxy_count} 个代理相关环境变量")
+else:
+    print("没有发现代理相关环境变量")
+
+# 导入其他模块
+print("\n开始导入依赖模块...")
+try:
+    from web.llm.kz_service import VLChatManager
+
+    print("✓ 成功导入 VLChatManager")
+except Exception as e:
+    print(f"✗ 导入 VLChatManager 失败: {e}")
+
 import base64
 import requests
 from web.service.tools.kz_section_tooling_detector_service import KZSectionToolingService
@@ -13,13 +47,25 @@ from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
 from web.util.log_setting import setup_logging
 from config import iam_url, iam_token_analyze, iam_app_token, kz_vl_model
 
+print("✓ 所有模块导入完成")
+print(f"LLM服务配置: {kz_vl_model}")
+
 logger = setup_logging()
+logger.info("=" * 100)
+logger.info("kz_tools_api.py 初始化开始")
+logger.info("=" * 100)
+
 kz = Blueprint('kz', __name__)
+logger.info("✓ Blueprint 'kz' 创建成功")
 
 
 # ==================== 全局配置检查和诊断 ====================
 def diagnose_llm_service():
     """启动时诊断LLM服务"""
+    print("\n" + "=" * 80)
+    print("开始 LLM 服务诊断")
+    print("=" * 80)
+
     logger.info("=" * 80)
     logger.info("LLM服务诊断开始")
     logger.info("=" * 80)
@@ -29,18 +75,21 @@ def diagnose_llm_service():
         "service_accessible": False,
         "available_models": [],
         "test_chat_success": False,
-        "errors": []
+        "errors": [],
+        "diagnosis_time": time.strftime("%Y-%m-%d %H:%M:%S")
     }
 
     try:
         # 1. 测试服务可达性
         logger.info(f"测试LLM服务连接: {kz_vl_model}")
+        print(f"正在测试 LLM 服务连接: {kz_vl_model}")
         models_url = f"{kz_vl_model}/models"
 
         try:
             response = requests.get(models_url, timeout=5)
             diagnosis["service_accessible"] = True
             logger.info(f"✓ 服务连接成功，状态码: {response.status_code}")
+            print(f"✓ LLM 服务连接成功 (状态码: {response.status_code})")
 
             if response.status_code == 200:
                 models_data = response.json()
@@ -52,21 +101,26 @@ def diagnose_llm_service():
                     diagnosis["available_models"] = models_data['models']
 
                 logger.info(f"✓ 可用模型: {diagnosis['available_models']}")
+                print(f"✓ 发现 {len(diagnosis['available_models'])} 个可用模型: {diagnosis['available_models']}")
         except requests.exceptions.ConnectionError as e:
             diagnosis["errors"].append(f"连接错误: {str(e)}")
             logger.error(f"✗ 无法连接到LLM服务: {e}")
+            print(f"✗ 无法连接到LLM服务")
         except requests.exceptions.Timeout as e:
             diagnosis["errors"].append(f"超时错误: {str(e)}")
             logger.error(f"✗ 连接超时: {e}")
+            print(f"✗ 连接超时")
         except Exception as e:
             diagnosis["errors"].append(f"未知错误: {str(e)}")
             logger.error(f"✗ 其他错误: {e}")
+            print(f"✗ 其他错误: {e}")
 
         # 2. 测试chat接口
         if diagnosis["service_accessible"]:
             try:
                 test_model = diagnosis["available_models"][0] if diagnosis["available_models"] else "openchat"
                 logger.info(f"测试chat接口，使用模型: {test_model}")
+                print(f"正在测试 chat 接口，使用模型: {test_model}")
 
                 chat_url = f"{kz_vl_model}/chat/completions"
                 test_payload = {
@@ -79,34 +133,52 @@ def diagnose_llm_service():
                 if response.status_code == 200:
                     diagnosis["test_chat_success"] = True
                     logger.info(f"✓ Chat接口测试成功")
+                    print(f"✓ Chat接口测试成功")
                 else:
                     diagnosis["errors"].append(f"Chat接口返回错误: {response.status_code}")
                     logger.warning(f"✗ Chat接口测试失败: {response.status_code}, {response.text}")
+                    print(f"✗ Chat接口测试失败: {response.status_code}")
             except Exception as e:
                 diagnosis["errors"].append(f"Chat接口测试失败: {str(e)}")
                 logger.error(f"✗ Chat接口测试异常: {e}")
+                print(f"✗ Chat接口测试异常: {e}")
 
     except Exception as e:
         diagnosis["errors"].append(f"诊断过程异常: {str(e)}")
         logger.error(f"诊断过程出错: {e}")
+        print(f"诊断过程出错: {e}")
 
     logger.info("=" * 80)
     logger.info(f"诊断结果: {json.dumps(diagnosis, indent=2, ensure_ascii=False)}")
     logger.info("=" * 80)
 
+    print("=" * 80)
+    print("LLM 服务诊断完成")
+    print(f"  - 服务可访问: {diagnosis['service_accessible']}")
+    print(f"  - 可用模型数: {len(diagnosis['available_models'])}")
+    print(f"  - Chat接口正常: {diagnosis['test_chat_success']}")
+    if diagnosis['errors']:
+        print(f"  - 错误数: {len(diagnosis['errors'])}")
+    print("=" * 80)
+
     return diagnosis
 
 
 # 启动时运行诊断
+print("\n即将运行 LLM 服务诊断...")
 try:
     LLM_DIAGNOSIS = diagnose_llm_service()
+    print("✓ LLM 服务诊断完成并保存到 LLM_DIAGNOSIS")
+    logger.info("✓ LLM服务诊断完成")
 except Exception as e:
     logger.error(f"启动诊断失败: {e}")
+    print(f"✗ 启动诊断失败: {e}")
     LLM_DIAGNOSIS = {"service_accessible": False, "available_models": [], "errors": [str(e)]}
 
 
 # ==================== 辅助函数 ====================
 def get_tenantId(token):
+    logger.debug(f"获取租户ID，token前10位: {token[:10] if token else 'None'}...")
     url = iam_url + iam_token_analyze
     headers = {
         'digi-middleware-auth-app': iam_app_token,
@@ -115,6 +187,7 @@ def get_tenantId(token):
     }
     response = requests.post(url, headers=headers)
     tenantId = json.loads(response.text).get('tenantId')
+    logger.debug(f"获取到租户ID: {tenantId}")
     return tenantId
 
 
@@ -122,10 +195,12 @@ def safe_llm_call(vl_chat_manager, sys, prompt, pic_b64, model_type, max_retries
     """
     安全的LLM调用，包含重试和降级逻辑
     """
+    logger.info(f"[safe_llm_call] 开始，目标模型: {model_type}")
     available_models = LLM_DIAGNOSIS.get("available_models", [])
 
     # 检查是否有可用模型
     if not LLM_DIAGNOSIS.get("service_accessible", False):
+        logger.error(f"LLM服务不可用: {kz_vl_model}")
         raise Exception(f"LLM服务不可用: {kz_vl_model}")
 
     # 如果请求的模型不可用，尝试降级
@@ -134,6 +209,8 @@ def safe_llm_call(vl_chat_manager, sys, prompt, pic_b64, model_type, max_retries
         fallback_models = [m for m in fallback_models if m in available_models]
         if not fallback_models and available_models:
             fallback_models = [available_models[0]]  # 使用第一个可用模型
+
+    logger.info(f"[safe_llm_call] 备选模型列表: {fallback_models}")
 
     last_error = None
 
@@ -147,7 +224,7 @@ def safe_llm_call(vl_chat_manager, sys, prompt, pic_b64, model_type, max_retries
                 elapsed = time.time() - start_time
 
                 logger.info(f"✓ 模型 {model} 响应成功，耗时: {elapsed:.2f}秒")
-                logger.info(f"响应内容: {res[:300]}...")
+                logger.info(f"响应内容预览: {res[:100]}...")
 
                 return res, model
 
@@ -159,6 +236,7 @@ def safe_llm_call(vl_chat_manager, sys, prompt, pic_b64, model_type, max_retries
                 continue
 
     # 所有尝试都失败
+    logger.error(f"[safe_llm_call] 所有尝试都失败")
     raise Exception(f"所有模型调用都失败。最后错误: {str(last_error)}")
 
 
@@ -167,7 +245,7 @@ def kz_sp(pic):
     """竖剖图处理 - 完整错误追踪版本"""
     function_name = "kz_sp"
     logger.info(f"{'=' * 60}")
-    logger.info(f"{function_name} 开始处理")
+    logger.info(f"[{function_name}] ===== 开始处理 =====")
     logger.info(f"{'=' * 60}")
 
     debug_info = {
@@ -178,50 +256,55 @@ def kz_sp(pic):
 
     try:
         # Step 1: 图片处理
+        logger.info(f"[{function_name}] Step 1: 开始图片处理")
         debug_info["steps"].append("1. 开始图片处理")
         buffered = io.BytesIO()
         pic.save(buffered, format="PNG")
         img_bytes = buffered.getvalue()
         pic_b64 = base64.b64encode(img_bytes).decode('utf-8')
-        logger.info(f"✓ 图片处理成功，大小: {len(img_bytes)} bytes, base64长度: {len(pic_b64)}")
+        logger.info(f"[{function_name}] ✓ 图片处理成功，大小: {len(img_bytes)} bytes, base64长度: {len(pic_b64)}")
         debug_info["steps"].append(f"1. 图片处理完成 (大小: {len(img_bytes)} bytes)")
 
         # Step 2: 创建VLChatManager
+        logger.info(f"[{function_name}] Step 2: 创建VLChatManager")
         debug_info["steps"].append("2. 创建VLChatManager")
         vl_chat_manager = VLChatManager()
-        logger.info(f"✓ VLChatManager创建成功，服务URL: {kz_vl_model}")
+        logger.info(f"[{function_name}] ✓ VLChatManager创建成功，服务URL: {kz_vl_model}")
         debug_info["steps"].append("2. VLChatManager创建完成")
 
         # Step 3: 调用LLM
+        logger.info(f"[{function_name}] Step 3: 准备调用LLM")
         debug_info["steps"].append("3. 准备调用LLM")
         sys = ""
         prompt = "你是一位经验丰富的工业CAD图纸识别专家，特别擅长识别缓冲块相关的结构图,请帮我分析这个图"
         model_type = "sp_sft"
 
         res, used_model = safe_llm_call(vl_chat_manager, sys, prompt, pic_b64, model_type)
-        logger.info(f"✓ LLM调用成功，使用模型: {used_model}")
+        logger.info(f"[{function_name}] ✓ LLM调用成功，使用模型: {used_model}")
         debug_info["steps"].append(f"3. LLM调用完成 (模型: {used_model})")
         debug_info["llm_response"] = res[:200]
 
         # Step 4: 解析JSON
+        logger.info(f"[{function_name}] Step 4: 解析JSON响应")
         debug_info["steps"].append("4. 解析JSON响应")
         try:
             res_json = json.loads(res)
-            logger.info(f"✓ JSON解析成功: {res_json}")
+            logger.info(f"[{function_name}] ✓ JSON解析成功: {res_json}")
         except json.JSONDecodeError as e:
-            logger.warning(f"JSON解析失败，尝试从文本中提取: {e}")
+            logger.warning(f"[{function_name}] JSON解析失败，尝试从文本中提取: {e}")
             # 尝试从响应中提取JSON
             import re
             json_match = re.search(r'\{[^}]+\}', res)
             if json_match:
                 res_json = json.loads(json_match.group())
-                logger.info(f"✓ 从文本中提取JSON成功: {res_json}")
+                logger.info(f"[{function_name}] ✓ 从文本中提取JSON成功: {res_json}")
             else:
                 raise Exception(f"无法从响应中提取JSON: {res[:500]}")
 
         debug_info["steps"].append("4. JSON解析完成")
 
         # Step 5: 字段映射
+        logger.info(f"[{function_name}] Step 5: 字段映射")
         debug_info["steps"].append("5. 字段映射")
         sp_key_mapping = {
             "最大外径": "buffer_block_max_outer_diameter",
@@ -229,11 +312,11 @@ def kz_sp(pic):
             "最小内径": "buffer_block_min_inner_diameter"
         }
         result = {sp_key_mapping.get(key, key): value for key, value in res_json.items()}
-        logger.info(f"✓ 字段映射完成: {result}")
+        logger.info(f"[{function_name}] ✓ 字段映射完成: {result}")
         debug_info["steps"].append("5. 字段映射完成")
 
         logger.info(f"{'=' * 60}")
-        logger.info(f"{function_name} 处理成功")
+        logger.info(f"[{function_name}] ===== 处理成功 =====")
         logger.info(f"{'=' * 60}")
 
         return result
@@ -247,7 +330,7 @@ def kz_sp(pic):
         })
 
         logger.error(f"{'=' * 60}")
-        logger.error(f"{function_name} 处理失败")
+        logger.error(f"[{function_name}] ===== 处理失败 =====")
         logger.error(f"错误类型: {type(e).__name__}")
         logger.error(f"错误信息: {str(e)}")
         logger.error(f"错误堆栈:\n{error_trace}")
@@ -472,13 +555,14 @@ def kz_recognize(data, bucket, token):
     """
     主识别函数 - 增强版
     """
+    logger.info("=" * 100)
+    logger.info("[kz_recognize] ========== 开始处理 ==========")
+    logger.info(f"[kz_recognize] 调用时间: {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    logger.info("=" * 100)
+
     debug_info = []
 
     try:
-        logger.info("=" * 100)
-        logger.info("kz_recognize 开始处理")
-        logger.info("=" * 100)
-
         # 添加LLM诊断信息
         debug_info.append(f"LLM服务状态: {LLM_DIAGNOSIS}")
 
@@ -586,14 +670,14 @@ def kz_recognize(data, bucket, token):
         }
 
         logger.info("=" * 100)
-        logger.info("kz_recognize 处理完成")
+        logger.info("[kz_recognize] ========== 处理完成 ==========")
         logger.info("=" * 100)
 
         return all_res
 
     except Exception as e:
         error_detail = traceback.format_exc()
-        logger.error(f"kz_recognize 总体错误: {str(e)}\n{error_detail}")
+        logger.error(f"[kz_recognize] 总体错误: {str(e)}\n{error_detail}")
 
         return {
             "success": False,
