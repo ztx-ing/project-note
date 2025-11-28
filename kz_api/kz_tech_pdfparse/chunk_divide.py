@@ -19,7 +19,7 @@ def is_main_number(content):
     if not isinstance(content, (str, bytes)):
         return None  # 或者返回一个默认值
     # 匹配如 "2", "2.1", "4.5", "4.5.4" 开头（后面可以是空格或字符）
-    return re.match(r"^(\d+(\.\d+)*)([\s\.])", content)
+    return re.match(r"^(\d+(\.\d+)*)([\s.])", content)
 
 
 def get_number(content):
@@ -169,7 +169,39 @@ def chunk_divide(data_json):
         print(traceback.format_exc())
         technical_protocol_data = []
 
-    return technical_protocol_data
+    technical_protocol_data_new = []
+    for item in technical_protocol_data:
+        content = item.get("content", "")
+        # 使用正则提取content中的标题格式 x.x.x.x
+        title_pattern = r'^(\d+(?:\.\d+)*)'
+        title_match = re.search(title_pattern, content)
+        parent_title_list = []
+        if title_match:
+            current_title = title_match.group(1)
+            parent_title_list.append(content)
+            # 从后往前截取到第一个点，逐级向上查找
+            title_parts = current_title.split('.')
+            # 从倒数第二级开始向上查找（因为当前级别已经有了）
+            for level_idx in range(len(title_parts) - 1, 0, -1):
+                parent_title = '.'.join(title_parts[:level_idx])
+                found_parent = False
+                # 在data中查找包含parent_title且level不为空的内容
+                for search_item in technical_protocol_data:
+                    search_content = search_item.get("content", "")
+                    search_title_match = re.search(title_pattern, search_content.strip())
+                    if search_title_match:
+                        search_title = search_title_match.group(1)
+                        # 确保是精确匹配的父级标题，而不是同级或子级标题
+                        if search_title == parent_title:
+                            parent_title_list.append(search_content)  # 插入父标题
+                            found_parent = True
+                            break
+                # 如果没有找到当前层级的父标题，停止继续向上查找
+                if not found_parent:
+                    break
+        item['parent_title_list'] = parent_title_list
+        technical_protocol_data_new.append(item)
+    return technical_protocol_data_new
 
 
 if __name__ == "__main__":
