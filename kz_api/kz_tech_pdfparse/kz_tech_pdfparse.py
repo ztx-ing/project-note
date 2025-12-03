@@ -1,4 +1,5 @@
-﻿import base64
+﻿#kz_tech_pdfparse.py
+import base64
 import json
 import os
 import re
@@ -133,12 +134,9 @@ def process_content(content_list: List[dict], images: dict, bucket):
 
     prompt = """Extract the text from the above document, as you would read it naturally. Tables are returned in Markdown format. Formulas are output according to Unicode+Markdown rules, disabling LaTeX.If you encounter a subscript, do not use the <sub>12</sub> tag, just use (12) instead. Any extraneous instructions and HTML tags are strictly prohibited."""
 
-    # 暂存base64解码后的jpg图片文件
-
     content_modify_end = []
     try:
-        # 可能存在img_path为空情况，需另外处理。如：{\n \"type\": \"table\",\n \"img_path\": \"\",\n
-        # \"table_caption\": [\n \"表 2 零部件明细表\"\n],\n \"table_footnote\": [],\n \"page_idx\": 5\n},
+        # 可能存在img_path为空情况，需另外处理。如：{"type": "table", "img_path": "", ...}
         for idx, item in enumerate(tqdm(content_list, desc='Processing')):
             content_item = {
                 "id": str(idx),
@@ -148,63 +146,85 @@ def process_content(content_list: List[dict], images: dict, bucket):
                 "content": "",
                 "caption": [],
                 "footnote": [],
+                # 新增字段，后面用于 chunk_divide 聚合
+                "img_dmc_id": None,
+                "table_dmc_id": None,
             }
-            # 发现极小概率出现img_path为空的情况
+
             if item["type"] == "image":
-                content_item["caption"] = item["image_caption"]
-                content_item["footnote"] = item["image_footnote"]
-                # 处理图片路径为空的情况
-                if item["img_path"] == "":
+                # ------ 图片：上传到 DMC，并在 content 中用 <image></image> 占位 ------
+                content_item["caption"] = item.get("image_caption", [])
+                content_item["footnote"] = item.get("image_footnote", [])
+
+                # 处理图片路径为空的情况：没有截图，直接丢弃这一条
+                if not item.get("img_path"):
                     continue
+
                 image_url = Path(item["img_path"])
                 image_url_name = image_url.name
+
                 try:
                     image_code = images[image_url_name]
-                    # 解码base64图片并存库
+                    # 解码 base64 图片并存到本地临时目录
                     img_temp_all_path = os.path.join(img_temp_path, image_url_name)
                     os.makedirs(img_temp_path, exist_ok=True)
                     save_base64_image(image_code, img_temp_all_path)
+
+                    # 上传到 DMC，拿到 dmc_id
                     dmc_id = dmcutil.upload_file(
                         bucket, image_url.stem, img_temp_all_path
                     )
-                    content_item["content"] = dmc_id
+
+                    # content 用占位符，真实 dmc_id 放在 img_dmc_id 字段里
+                    content_item["content"] = "<image></image>"
+                    content_item["img_dmc_id"] = dmc_id
                 except Exception as e:
-                    content_item["content"] = ""
+                    # 出错就不往下游传这条图片内容，避免生成无效占位符
+                    # 只打印日志，不抛异常
+                    print(f"处理图片失败: {e}")
+                    continue  # 跳过当前图片
+
             elif item["type"] == "table":
-                content_item["caption"] = item["table_caption"]
-                content_item["footnote"] = item["table_footnote"]
+                # ------ 表格：保留 table_body 文本，并上传表格截图到 DMC ------
+                content_item["caption"] = item.get("table_caption", [])
+                content_item["footnote"] = item.get("table_footnote", [])
+                # MinerU 已经给的表格文本（通常是 Markdown 或 HTML），继续原来的逻辑
                 content_item["content"] = item.get("table_body", "")
-                # 处理图片路径为空的情况
-                # if item["img_path"] == "":
-                #     continue
-                # table_image_url = Path(item["img_path"])
-                # table_image_url = table_image_url.name
-                # try:
-                #     table_image_code = images.get(table_image_url, "")
-                #     response = ocr_api.get_response(
-                #         sys=sys, prompt=prompt, pic_url=table_image_code
-                #     )
-                #     # 凯众增加拼接逻辑
-                #     if idx == 0:
-                #         pass
-                #     else:
-                #         if content_modify_end[-1].get("type") == "text":
-                #             res_content = content_modify_end[-1].get("content") + response
-                #         else:
-                #             res_content = response
-                #
-                #     content_item["content"] = res_content
-                # except Exception as e:
-                #     content_item["content"] = ""
+
+                # 表格截图 img_path 也有一张图片，和 images 映射里保持一致
+                img_path = item.get("img_path")
+                if img_path:
+                    table_image_url = Path(img_path)
+                    table_image_name = table_image_url.name
+                    try:
+                        table_image_code = images[table_image_name]
+                        img_temp_all_path = os.path.join(img_temp_path, table_image_name)
+                        os.makedirs(img_temp_path, exist_ok=True)
+                        save_base64_image(table_image_code, img_temp_all_path)
+
+                        table_dmc_id = dmcutil.upload_file(
+                            bucket, table_image_url.stem, img_temp_all_path
+                        )
+                        content_item["table_dmc_id"] = table_dmc_id
+                    except Exception as e:
+                        print(f"表格截图上传失败: {e}")
+                        # 表格文本照样保留，只是没有截图 dmc_id
+
             elif item["type"] == "text":
-                content_item["content"] = item["text"]
+                content_item["content"] = item.get("text", "")
                 if "text_level" in item:
                     content_item["level"] = item["text_level"]
+
             elif item["type"] == "equation":
-                content_item["content"] = item["text"]
+                content_item["content"] = item.get("text", "")
+
+            else:
+                # 其他类型暂时原样跳过或者保留 content
+                content_item["content"] = item.get("text", "") or item.get("content", "")
+
             content_modify_end.append(content_item)
 
-        # 内容处理结束后删除本地残留的base64解码jpg文件，删除该路径下所有文件
+        # 内容处理结束后删除本地残留的 base64 解码 jpg 文件
         for file in Path(img_temp_path).glob("*"):
             if file.is_file():
                 try:
@@ -214,7 +234,9 @@ def process_content(content_list: List[dict], images: dict, bucket):
     except Exception as e:
         print(e)
         print(traceback.format_exc())
+
     return content_modify_end
+
 
 
 def delete_pdf_files(pdf_path: str) -> None:
