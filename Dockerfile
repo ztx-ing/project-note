@@ -1,5 +1,5 @@
 #FROM registry.digiwincloud.com.cn/teamcloud/base/python:3.10.0
-FROM  registry.digiwincloud.com.cn/teamcloud/base/doc_recognition2:v1
+FROM  registry.digiwincloud.com.cn/teamcloud/base/doc_recognition2:v2
 WORKDIR /app
 # 设置容器的环境变量
 ENV FLASK_APP=app.py
