@@ -53,7 +53,7 @@ def upload_pdf_file(pdf_path: str, output_dir: str, retry=3):
                 "output_dir": output_dir,  # 传递输出路径
                 "backend": "vlm-vllm-async-engine",
                 "parse_method": "auto",
-                "formula_enable": "True",
+                "formula_enable": "False",
                 "table_enable": "True",
                 "return_md": "False",  # 请求Markdown内容
                 "return_middle_json": "False",  # 请求中间JSON
