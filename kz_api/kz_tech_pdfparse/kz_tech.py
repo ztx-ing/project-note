@@ -1,4 +1,5 @@
-﻿import json
+﻿#kz_tech.py
+import json
 import os
 import threading
 import uuid
@@ -8,6 +9,7 @@ from kz_api.kz_tech_pdfparse.kz_dmc_service import DmcUtil
 from kz_api.kz_tech_pdfparse.kz_tech_pdfparse import process_pdf
 from util.log_setting.log_setting import setup_logging
 from kz_api.kz_tech_pdfparse.chunk_divide import chunk_divide
+from kz_api.kz_tech_pdfparse.new_spilt import smart_split_image  # 新增导入
 from config import (
     kz_folder_name as folder_name,
     kz_batch_switch as batch_switch,
@@ -18,6 +20,9 @@ from config import (
 )
 
 log = setup_logging()
+
+# 支持的图片后缀（统一用小写不带点）
+IMAGE_EXTENSIONS = {"png", "jpeg", "jpg", "webp", "gif", "bmp", "jp2"}
 
 dmc_util = DmcUtil()
 # 包装接口
@@ -39,9 +44,11 @@ def kz_tech_pdfparse():
 
     def generate_events():
         try:
-            # 最多尝试3次获取文件大小
+            # 最多尝试3次获取文件信息
             max_retries = 3
             file_size = -1
+            file_suffix = None
+            file_name = None
 
             for retry in range(max_retries):
                 try:
@@ -50,12 +57,23 @@ def kz_tech_pdfparse():
                     )
                     response_fileinfo = response_fileinfo.json()
                     if response_fileinfo.get("code") == 200:
-                        file_size = response_fileinfo.get("data", {}).get("size", -1)
-                        if file_size != -1:
-                            break  # 成功获取到有效size，跳出循环
+                        data_info = response_fileinfo.get("data", {}) or {}
 
+                        # 文件大小
+                        file_size = data_info.get("size", -1)
+
+                        # 兼容几种常见命名
+                        file_suffix = (
+                                data_info.get("suffix")
+                                or data_info.get("fileSuffix")
+                                or data_info.get("fileExt")
+                        )
+                        file_name = data_info.get("fileName") or data_info.get("name")
+
+                        if file_size != -1:
+                            break  # 成功获取到有效 size，跳出循环
                 except Exception as e:
-                    print(f"第{retry + 1}次调用API出错: {str(e)}")
+                    print(f"第{retry + 1}次调用文件信息接口出错: {str(e)}")
 
             # 判断文件大小检查结果
             if file_size == -1:
@@ -81,8 +99,50 @@ def kz_tech_pdfparse():
                 yield f"data: {json.dumps(fail_data, ensure_ascii=False)}\n\n"
                 return
 
-            # 大小检查通过，下载文件
-            file_path = download_file(dmc_id, bucket)
+            # 经过前面的 size 校验，这里说明文件可以处理
+            # 先确定文件扩展名
+            if file_suffix:
+                ext = file_suffix.strip().lstrip(".").lower()
+            elif file_name and "." in file_name:
+                ext = file_name.rsplit(".", 1)[1].lower()
+            else:
+                ext = "pdf"  # 保底情况
+
+            # 下载原始文件到本地
+            file_path = download_file(
+                dmc_id,
+                bucket,
+                file_ext=ext,
+                file_name=file_name,
+            )
+
+            # 如果是图片，先通过 new_spilt 转成 PDF
+            process_file_path = file_path  # 默认就是原文件
+            if ext in IMAGE_EXTENSIONS:
+                base_root, _ = os.path.splitext(file_path)
+                pdf_output_path = base_root + "_smart_split.pdf"
+
+                log.info(
+                    f"检测到图片类型({ext})，使用 SmartImageSplitter 切分并转为 PDF: "
+                    f"{file_path} -> {pdf_output_path}"
+                )
+
+                ok = smart_split_image(file_path, output_pdf=pdf_output_path)
+
+                # 简单兜底检查：返回值为 False 或文件没生成都认为失败
+                if (not ok) or (not os.path.exists(pdf_output_path)):
+                    raise Exception("图片切分/转 PDF 失败")
+
+                # 图片转 PDF 成功之后，删掉 tmp_input 里的原始图片
+                try:
+                    if os.path.exists(file_path):
+                        os.remove(file_path)
+                        log.info(f"已删除临时图片文件: {file_path}")
+                except Exception as e:
+                    # 删不掉也别让主流程挂掉，只打个 warning
+                    log.warning(f"删除临时图片文件失败: {file_path}, error: {e}")
+
+                process_file_path = pdf_output_path
 
             # 线程通信变量
             process_complete = threading.Event()
@@ -94,10 +154,10 @@ def kz_tech_pdfparse():
                 nonlocal results, error_msg
                 try:
                     # 子线程使用独立日志器，避免依赖Flask上下文
-                    log.info(f"开始处理PDF文件: {file_path}")
+                    log.info(f"开始处理PDF文件: {process_file_path}")
                     # 执行PDF处理（此时操作不依赖任何Flask上下文）
-                    results = process_pdf(file_path, bucket, output_dir=output_dir)
-                    log.info(f"PDF文件处理完成: {file_path}")
+                    results = process_pdf(process_file_path, bucket, output_dir=output_dir)
+                    log.info(f"PDF文件处理完成: {process_file_path}")
 
                 except Exception as e:
                     error_msg = str(e)
@@ -188,21 +248,41 @@ def kz_tech_pdfparse():
     )
 
 
-def download_file(dmcId, bucket):
-    """下载pdf至本地
-    Returns:
-        str: 本地路径.
+def download_file(dmcId, bucket, file_ext: str = "pdf", file_name: str | None = None):
     """
-    file_name = dmcId + "." + "pdf"
+    从 DMC 下载文件到本地
+
+    Args:
+        dmcId: DMC 文件 ID
+        bucket: 桶名
+        file_ext: 文件后缀（不带点），默认 pdf
+        file_name: 原始文件名（可选，如果不传则用 dmcId.ext）
+
+    Returns:
+        str: 本地文件完整路径
+    """
+    # 规范化后缀
+    if file_ext:
+        file_ext = file_ext.lstrip(".").lower()
+    else:
+        file_ext = "pdf"
+
+    # 决定本地保存用的文件名
+    if not file_name:
+        file_name = f"{dmcId}.{file_ext}"
+
     user_token = dmc_util.get_user_token()
     response = dmc_util.get_file_stream(user_token, dmcId, bucket)
 
     if not os.path.exists(folder_name):
         os.makedirs(folder_name)
+
     file_path = os.path.join(folder_name, file_name)
     with open(file_path, "wb") as f:
         f.write(response.content)
+
     return file_path
+
 
 
 app = Flask(__name__)
