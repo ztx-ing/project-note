@@ -22,7 +22,7 @@ from config import (
 log = setup_logging()
 
 # 支持的图片后缀（统一用小写不带点）
-IMAGE_EXTENSIONS = {"png", "jpeg", "jpg", "webp", "gif", "bmp", "jp2"}
+IMAGE_EXTENSIONS = {"png", "jpeg", "jpg", "webp", "gif", "bmp", "jp2","tif", "tiff"}
 
 dmc_util = DmcUtil()
 # 包装接口
