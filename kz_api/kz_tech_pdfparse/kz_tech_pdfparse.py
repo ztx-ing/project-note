@@ -1,4 +1,4 @@
-﻿#kz_tech_pdfparse.py
+﻿# kz_tech_pdfparse.py
 import base64
 import json
 import os
@@ -15,12 +15,9 @@ from util.log_setting.log_setting import setup_logging
 from config import (
     kz_parse_url as PARSE_URL,
     kz_img_temp_path as img_temp_path,
-
 )
 
 logger = setup_logging()
-# from flask import Blueprint, request
-
 
 # ================== 未来写进环境变量 ==================
 # 文档解析服务地址
@@ -127,7 +124,13 @@ def save_base64_image(encoded_str, output_path):
         print(f"处理过程中发生错误: {e}")
 
 
-def process_content(content_list: List[dict], images: dict, bucket):
+def process_content(content_list: List[dict], images: dict, bucket, tenantId: str | None = None):
+    """
+    增加 tenantId 参数，用来直接传给 upload_file
+    """
+    # 如果没拿到 tenantId，就用空字符串，行为等价于你原来的逻辑
+    tenantId = tenantId or ""
+
     ocr_api = VLChatManager()
     sys = """
     """
@@ -170,9 +173,9 @@ def process_content(content_list: List[dict], images: dict, bucket):
                     os.makedirs(img_temp_path, exist_ok=True)
                     save_base64_image(image_code, img_temp_all_path)
 
-                    # 上传到 DMC，拿到 dmc_id
+                    # ⭐ 这里直接带 tenantId
                     dmc_id = dmcutil.upload_file(
-                        bucket, image_url.stem, img_temp_all_path
+                        bucket, image_url.stem, img_temp_all_path, tenantId=tenantId
                     )
 
                     # content 用占位符，真实 dmc_id 放在 img_dmc_id 字段里
@@ -202,8 +205,9 @@ def process_content(content_list: List[dict], images: dict, bucket):
                         os.makedirs(img_temp_path, exist_ok=True)
                         save_base64_image(table_image_code, img_temp_all_path)
 
+                        #  表格截图上传也带 tenantId
                         table_dmc_id = dmcutil.upload_file(
-                            bucket, table_image_url.stem, img_temp_all_path
+                            bucket, table_image_url.stem, img_temp_all_path, tenantId=tenantId
                         )
                         content_item["table_dmc_id"] = table_dmc_id
                     except Exception as e:
@@ -238,7 +242,6 @@ def process_content(content_list: List[dict], images: dict, bucket):
     return content_modify_end
 
 
-
 def delete_pdf_files(pdf_path: str) -> None:
     """
     删除指定路径的PDF文件
@@ -255,7 +258,10 @@ def delete_pdf_files(pdf_path: str) -> None:
         print(f"删除文件 {pdf_path} 时出错: {str(e)}")
 
 
-def process_pdf(pdf_path: str, bucket: str, output_dir: str):
+def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | None = None):
+    """
+    增加 tenantId 参数，从上游传下来，继续传给 process_content
+    """
     # 处理单个文件
     result = upload_pdf_file(pdf_path, output_dir)
 
@@ -267,13 +273,9 @@ def process_pdf(pdf_path: str, bucket: str, output_dir: str):
     content_list = result["results"][file_name]["content_list"]
     content_list = json.loads(content_list)
     images = result["results"][file_name]["images"]
-    processed_result = process_content(content_list, images, bucket)
 
-    # 保存结果到JSON
-    # save_dict_to_json(
-    #     processed_result,
-    #     "D:\\py_project\\zalei_test\\multithread_parse_api\\output\\result1.json",
-    # )
+    #  把 tenantId 传给 process_content
+    processed_result = process_content(content_list, images, bucket, tenantId=tenantId)
 
     # 删除处理后的源文件
     delete_pdf_files(pdf_path=pdf_path)
