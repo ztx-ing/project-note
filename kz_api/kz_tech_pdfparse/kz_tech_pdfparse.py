@@ -124,42 +124,179 @@ def save_base64_image(encoded_str, output_path):
         print(f"处理过程中发生错误: {e}")
 
 
+def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int = 1000) -> bool:
+    """
+    基于物理位置和内容重复性判断是否为页眉页脚（即使被误分类为table等其他类型）
+
+    :param item: 当前待判断的内容块
+    :param all_items: 所有内容块列表
+    :param page_height: 页面高度（默认1000，实际可从bbox推算）
+    :return: True表示疑似页眉页脚
+    """
+    bbox = item.get("bbox", [])
+    if len(bbox) != 4:
+        return False
+
+    x1, y1, x2, y2 = bbox
+    page_idx = item.get("page_idx", 0)
+
+    # ========== 判定标准1：物理位置 ==========
+    # 页眉：Y坐标在页面顶部区域（通常 < 150）
+    # 页脚：Y坐标在页面底部区域（通常 > 850，假设页面高度1000）
+    HEADER_THRESHOLD = 150  # 页眉区域阈值
+    FOOTER_THRESHOLD = 850  # 页脚区域阈值
+
+    is_in_header_area = y2 < HEADER_THRESHOLD  # 内容底部坐标小于阈值
+    is_in_footer_area = y1 > FOOTER_THRESHOLD  # 内容顶部坐标大于阈值
+
+    if not (is_in_header_area or is_in_footer_area):
+        return False  # 不在页眉页脚物理区域
+
+    # ========== 判定标准2：内容重复率 ==========
+    # 提取当前块的文本内容
+    current_text = extract_text_from_item(item)
+    if not current_text or len(current_text.strip()) < 5:
+        return False  # 文本太短，不足以判断
+
+    # 统计在其他页面相同位置出现的相似文本
+    similar_count = 0
+    for other_item in all_items:
+        # 跳过同一页
+        if other_item.get("page_idx") == page_idx:
+            continue
+
+        other_bbox = other_item.get("bbox", [])
+        if len(other_bbox) != 4:
+            continue
+
+        ox1, oy1, ox2, oy2 = other_bbox
+
+        # 检查位置是否相似（Y坐标相近，允许±20误差）
+        y_similar = abs(y1 - oy1) < 20 and abs(y2 - oy2) < 20
+        if not y_similar:
+            continue
+
+        # 检查文本内容是否相似
+        other_text = extract_text_from_item(other_item)
+        if text_similarity(current_text, other_text) > 0.8:  # 相似度>80%
+            similar_count += 1
+
+    # 如果在3个以上页面的相同位置出现相似内容，判定为页眉页脚
+    return similar_count >= 3
+
+
+def extract_text_from_item(item: dict) -> str:
+    """
+    从不同类型的item中提取文本内容
+    """
+    t = item.get("type", "")
+
+    if t == "text":
+        text = item.get("text", "")
+        if isinstance(text, list):
+            return "\n".join(str(x) for x in text if x)
+        return str(text)
+
+    elif t == "table":
+        # 从table_body的HTML中提取纯文本
+        table_html = item.get("table_body", "")
+        # 简单去除HTML标签
+        import re
+        text = re.sub(r'<[^>]+>', ' ', table_html)
+        return text.strip()
+
+    elif t == "list":
+        list_items = item.get("list_items", [])
+        if isinstance(list_items, list):
+            return "\n".join(str(x) for x in list_items if x)
+        return str(list_items)
+
+    return ""
+
+
+def text_similarity(text1: str, text2: str) -> float:
+    """
+    计算两段文本的相似度（简单版本：基于字符集合的Jaccard相似度）
+    """
+    if not text1 or not text2:
+        return 0.0
+
+    # 转换为字符集合
+    set1 = set(text1.strip())
+    set2 = set(text2.strip())
+
+    # Jaccard相似度
+    intersection = len(set1 & set2)
+    union = len(set1 | set2)
+
+    return intersection / union if union > 0 else 0.0
+
+
 def process_content(content_list: List[dict], images: dict, bucket, tenantId: str | None = None):
     """
-    增加 tenantId 参数，用来直接传给 upload_file
+    处理 MinerU 的 content_list，彻底过滤页眉页脚内容（包括误分类的）
     """
-    # 如果没拿到 tenantId，就用空字符串，行为等价于你原来的逻辑
     tenantId = tenantId or ""
 
-    ocr_api = VLChatManager()
-    sys = """
-    """
+    # ========== 第一步：收集页眉页脚文本（包括误分类的） ==========
+    header_footer_texts = set()
 
-    prompt = """Extract the text from the above document, as you would read it naturally. Tables are returned in Markdown format. Formulas are output according to Unicode+Markdown rules, disabling LaTeX.If you encounter a subscript, do not use the <sub>12</sub> tag, just use (12) instead. Any extraneous instructions and HTML tags are strictly prohibited."""
+    # 1. 收集显式标注为header/footer的
+    for item in content_list:
+        t = item.get("type", "")
+        if t in ["header", "footer"]:
+            text = extract_text_from_item(item)
+            if text:
+                header_footer_texts.add(text.strip())
 
+    # 2. 检测被误分类的页眉页脚（table、text等）
+    for item in content_list:
+        t = item.get("type", "")
+        if t in ["header", "footer"]:
+            continue  # 已处理
+
+        if is_likely_header_footer(item, content_list):
+            text = extract_text_from_item(item)
+            if text:
+                header_footer_texts.add(text.strip())
+                logger.info(f"检测到误分类的页眉页脚（类型：{t}）: {text[:50]}...")
+
+    logger.info(f"识别到 {len(header_footer_texts)} 条页眉页脚文本")
+
+    # ========== 第二步：处理内容并过滤页眉页脚 ==========
     content_modify_end = []
     try:
-        # 可能存在img_path为空情况，需另外处理。如：{"type": "table", "img_path": "", ...}
         for idx, item in enumerate(tqdm(content_list, desc='Processing')):
+            t = item.get("type", "")
+
+            # 跳过显式标注的页眉页脚
+            if t in ["header", "footer"]:
+                continue
+
+            # 跳过被检测为页眉页脚的误分类块
+            if is_likely_header_footer(item, content_list):
+                logger.info(f"过滤误分类的页眉页脚块（类型：{t}）")
+                continue
+
+            page_idx = item.get("page_idx", 0)
+
             content_item = {
                 "id": str(idx),
-                "page_idx": str(item["page_idx"]),
-                "type": item["type"],
+                "page_idx": str(page_idx),
+                "type": t,
                 "level": "",
                 "content": "",
                 "caption": [],
                 "footnote": [],
-                # 新增字段，后面用于 chunk_divide 聚合
                 "img_dmc_id": None,
                 "table_dmc_id": None,
             }
 
-            if item["type"] == "image":
-                # ------ 图片：上传到 DMC，并在 content 中用 <image></image> 占位 ------
+            # ========== 图片处理 ==========
+            if t == "image":
                 content_item["caption"] = item.get("image_caption", [])
                 content_item["footnote"] = item.get("image_footnote", [])
 
-                # 处理图片路径为空的情况：没有截图，直接丢弃这一条
                 if not item.get("img_path"):
                     continue
 
@@ -168,33 +305,28 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
 
                 try:
                     image_code = images[image_url_name]
-                    # 解码 base64 图片并存到本地临时目录
                     img_temp_all_path = os.path.join(img_temp_path, image_url_name)
                     os.makedirs(img_temp_path, exist_ok=True)
                     save_base64_image(image_code, img_temp_all_path)
 
-                    # ⭐ 这里直接带 tenantId
                     dmc_id = dmcutil.upload_file(
                         bucket, image_url.stem, img_temp_all_path, tenantId=tenantId
                     )
 
-                    # content 用占位符，真实 dmc_id 放在 img_dmc_id 字段里
                     content_item["content"] = "<image></image>"
                     content_item["img_dmc_id"] = dmc_id
                 except Exception as e:
-                    # 出错就不往下游传这条图片内容，避免生成无效占位符
-                    # 只打印日志，不抛异常
-                    print(f"处理图片失败: {e}")
-                    continue  # 跳过当前图片
+                    logger.error(f"处理图片失败: {e}")
+                    continue
 
-            elif item["type"] == "table":
-                # ------ 表格：保留 table_body 文本，并上传表格截图到 DMC ------
+            # ========== 表格处理 ==========
+            elif t == "table":
                 content_item["caption"] = item.get("table_caption", [])
                 content_item["footnote"] = item.get("table_footnote", [])
-                # MinerU 已经给的表格文本（通常是 Markdown 或 HTML），继续原来的逻辑
-                content_item["content"] = item.get("table_body", "")
 
-                # 表格截图 img_path 也有一张图片，和 images 映射里保持一致
+                table_body = item.get("table_body", "")
+                content_item["content"] = table_body
+
                 img_path = item.get("img_path")
                 if img_path:
                     table_image_url = Path(img_path)
@@ -205,39 +337,110 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                         os.makedirs(img_temp_path, exist_ok=True)
                         save_base64_image(table_image_code, img_temp_all_path)
 
-                        #  表格截图上传也带 tenantId
                         table_dmc_id = dmcutil.upload_file(
                             bucket, table_image_url.stem, img_temp_all_path, tenantId=tenantId
                         )
                         content_item["table_dmc_id"] = table_dmc_id
                     except Exception as e:
-                        print(f"表格截图上传失败: {e}")
-                        # 表格文本照样保留，只是没有截图 dmc_id
+                        logger.error(f"表格截图上传失败: {e}")
 
-            elif item["type"] == "text":
-                content_item["content"] = item.get("text", "")
+            # ========== 文本处理 ==========
+            elif t == "text":
+                raw_text = item.get("text", "")
+
+                if isinstance(raw_text, list):
+                    raw_text = "\n".join(str(t_) for t_ in raw_text if t_)
+
+                raw_text = str(raw_text).strip()
+
+                # 过滤页眉页脚文本
+                if raw_text in header_footer_texts:
+                    continue
+
+                content_item["content"] = raw_text
+
                 if "text_level" in item:
-                    content_item["level"] = item["text_level"]
+                    content_item["level"] = str(item["text_level"])
 
-            elif item["type"] == "equation":
-                content_item["content"] = item.get("text", "")
+            # ========== 列表处理（拆分成独立的文本块） ==========
+            elif t == "list":
+                list_items = item.get("list_items", [])
 
+                if isinstance(list_items, list):
+                    # 过滤页眉页脚
+                    filtered_items = [
+                        str(li).strip()
+                        for li in list_items
+                        if li and str(li).strip() not in header_footer_texts
+                    ]
+
+                    # 检测列表项是否包含编号格式（如 4.6.1.1、1.2.3等）
+                    has_numbered_items = any(
+                        re.match(r"^(\d+(\.\d+)+)", item_text.strip())
+                        for item_text in filtered_items
+                    )
+
+                    if has_numbered_items:
+                        # 如果列表项包含编号，拆分成独立的 text 类型块
+                        for list_item_text in filtered_items:
+                            list_item_text = list_item_text.strip()
+                            if not list_item_text:
+                                continue
+
+                            # 提取编号层级（如 4.6.1.1 → 层级为4）
+                            num_match = re.match(r"^(\d+(\.\d+)+)", list_item_text)
+                            level = str(len(num_match.group(1).split('.'))) if num_match else ""
+
+                            content_modify_end.append({
+                                "id": str(len(content_modify_end)),
+                                "page_idx": str(page_idx),
+                                "type": "text",  # 改为 text 类型
+                                "level": level,
+                                "content": list_item_text,
+                                "caption": [],
+                                "footnote": [],
+                                "img_dmc_id": None,
+                                "table_dmc_id": None,
+                            })
+                        continue  # 跳过后续的 content_modify_end.append
+                    else:
+                        # 如果列表项不包含编号，按原逻辑合并
+                        list_content = "\n".join(filtered_items)
+                        content_item["content"] = list_content.strip()
+                else:
+                    content_item["content"] = str(list_items)
+
+                if "sub_type" in item:
+                    content_item["level"] = str(item["sub_type"])
+
+            # ========== 公式处理 ==========
+            elif t == "equation":
+                content_item["content"] = str(item.get("text", "")).strip()
+
+            # ========== 其他类型 ==========
             else:
-                # 其他类型暂时原样跳过或者保留 content
-                content_item["content"] = item.get("text", "") or item.get("content", "")
+                raw_content = item.get("text", "") or item.get("content", "")
+                content_item["content"] = str(raw_content).strip()
 
-            content_modify_end.append(content_item)
+            # 只添加有效内容
+            if (
+                    content_item["content"]
+                    or content_item["img_dmc_id"]
+                    or content_item["table_dmc_id"]
+            ):
+                content_modify_end.append(content_item)
 
-        # 内容处理结束后删除本地残留的 base64 解码 jpg 文件
+        # 清理临时图片
         for file in Path(img_temp_path).glob("*"):
             if file.is_file():
                 try:
                     file.unlink()
                 except Exception as e:
-                    print(f"删除文件 {file} 失败: {e}")
+                    logger.error(f"删除临时文件 {file} 失败: {e}")
+
     except Exception as e:
-        print(e)
-        print(traceback.format_exc())
+        logger.error(f"内容处理异常: {e}")
+        logger.error(traceback.format_exc())
 
     return content_modify_end
 
@@ -258,6 +461,23 @@ def delete_pdf_files(pdf_path: str) -> None:
         print(f"删除文件 {pdf_path} 时出错: {str(e)}")
 
 
+# def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
+#     """
+#     保存 MinerU 返回的完整 JSON 结果
+#     :param result: upload_pdf_file 返回的完整结果
+#     :param output_file: 输出文件路径
+#     """
+#     try:
+#         with open(output_file, "w", encoding="utf-8") as f:
+#             json.dump(result, f, ensure_ascii=False, indent=2)
+#
+#         print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
+#         return output_file
+#     except Exception as e:
+#         print(f"保存完整 JSON 失败: {e}")
+#         return None
+
+
 def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | None = None):
     """
     增加 tenantId 参数，从上游传下来，继续传给 process_content
@@ -268,6 +488,10 @@ def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | Non
     # 创建 Path 对象处理文件名
     path_obj = Path(pdf_path)
     file_name = path_obj.stem
+
+    # 调试解析使用   保存完整的 MinerU 返回结果
+    # complete_json_file = f"mineru_complete_{file_name}.json"
+    # save_mineru_complete_json(result, complete_json_file)
 
     # 解析处理结果
     content_list = result["results"][file_name]["content_list"]
