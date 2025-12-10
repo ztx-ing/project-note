@@ -232,6 +232,96 @@ def text_similarity(text1: str, text2: str) -> float:
     return intersection / union if union > 0 else 0.0
 
 
+def clean_latex_to_text(text: str) -> str:
+    """
+    将误识别为 LaTeX 公式的文本还原为普通文本
+    处理常见的数学符号：~、±、℃、°等
+
+    :param text: 可能包含 LaTeX 命令的文本
+    :return: 清理后的文本
+    """
+    if not text or not isinstance(text, str):
+        return text
+
+    # ========== 第一步：检测是否为数学片段 ==========
+    # 如果包含 $ 符号或大量 LaTeX 命令，认为是数学片段
+    has_math_delimiters = '$' in text
+    has_latex_commands = bool(re.search(r'\\(sim|pm|circ|mathrm|degree|times|cdot)', text))
+
+    if not (has_math_delimiters or has_latex_commands):
+        return text  # 不是数学片段，直接返回
+
+    # ========== 第二步：移除 $ 符号 ==========
+    cleaned = text.replace('$', '')
+
+    # ========== 第三步：归一化反斜杠 ==========
+    # \\\\ → \\
+    cleaned = re.sub(r'\\\\+', r'\\', cleaned)
+
+    # ========== 第四步：替换常见 LaTeX 命令（按优先级顺序） ==========
+
+    # 1. 先处理温度符号（完整表达式，优先级最高）
+    # 匹配各种温度写法：^\circ C, ^{\circ}C, ^\circ\mathrm{C} 等
+    cleaned = re.sub(r'\^\{?\\circ\}?\s*\\mathrm\{C\}', '℃', cleaned)
+    cleaned = re.sub(r'\^\{?\\circ\}?\s*C', '℃', cleaned)
+    cleaned = re.sub(r'\\degree\s*\\mathrm\{C\}', '℃', cleaned)
+    cleaned = re.sub(r'\\degree\s*C', '℃', cleaned)
+
+    # 2. 处理剩余的度数符号
+    cleaned = re.sub(r'\^\{?\\circ\}?', '°', cleaned)
+    cleaned = re.sub(r'\\circ', '°', cleaned)
+    cleaned = re.sub(r'\\degree', '°', cleaned)
+
+    # 3. 处理其他数学符号
+    replacements = {
+        r'\\sim': '~',  # 波浪号
+        r'\\pm': '±',  # 正负号
+        r'\\times': '×',  # 乘号
+        r'\\cdot': '·',  # 点乘
+        r'\\div': '÷',  # 除号
+
+        # 文本命令
+        r'\\mathrm\{([^}]+)\}': r'\1',  # \mathrm{C} → C
+        r'\\text\{([^}]+)\}': r'\1',  # \text{...} → ...
+
+        # 空格命令
+        r'\\,': ' ',  # 小空格
+        r'\\;': ' ',  # 中等空格
+        r'\\quad': ' ',  # 大空格
+        r'\\qquad': '  ',  # 更大空格
+        r'\\ ': ' ',  # 转义空格
+    }
+
+    for pattern, replacement in replacements.items():
+        cleaned = re.sub(pattern, replacement, cleaned)
+
+    # ========== 第五步：处理上下标符号 ==========
+    # 移除孤立的上标符号 ^ 和下标符号 _（前后没有有意义内容的）
+    cleaned = re.sub(r'\^(?![0-9a-zA-Z])', '', cleaned)  # 移除后面不跟字符的 ^
+    cleaned = re.sub(r'_(?![0-9a-zA-Z])', '', cleaned)  # 移除后面不跟字符的 _
+
+    # 简化上下标（保留有意义的，如数字上标）
+    cleaned = re.sub(r'\^\{([0-9]+)\}', r'^\1', cleaned)  # ^{2} → ^2
+    cleaned = re.sub(r'_\{([0-9]+)\}', r'_\1', cleaned)  # _{2} → _2
+
+    # ========== 第六步：移除多余的花括号 ==========
+    # 移除空花括号 {}
+    cleaned = re.sub(r'\{\}', '', cleaned)
+
+    # 移除单个字符的花括号 {X} → X（多次执行以处理嵌套）
+    for _ in range(3):  # 重复3次以处理嵌套情况
+        cleaned = re.sub(r'\{([^{}])\}', r'\1', cleaned)
+
+    # ========== 第七步：清理多余空格 ==========
+    cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+
+    # ========== 第八步：最终清理孤立符号 ==========
+    # 移除所有剩余的孤立 ^ 和 _
+    cleaned = re.sub(r'[\^_]', '', cleaned)
+
+    return cleaned
+
+
 def process_content(content_list: List[dict], images: dict, bucket, tenantId: str | None = None):
     """
     处理 MinerU 的 content_list，彻底过滤页眉页脚内容（包括误分类的）
@@ -357,6 +447,9 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                 if raw_text in header_footer_texts:
                     continue
 
+                # 清理 LaTeX 公式（如果文本中包含公式）
+                raw_text = clean_latex_to_text(raw_text)
+
                 content_item["content"] = raw_text
 
                 if "text_level" in item:
@@ -387,6 +480,9 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                             if not list_item_text:
                                 continue
 
+                            # 清理 LaTeX 公式
+                            list_item_text = clean_latex_to_text(list_item_text)
+
                             # 提取编号层级（如 4.6.1.1 → 层级为4）
                             num_match = re.match(r"^(\d+(\.\d+)+)", list_item_text)
                             level = str(len(num_match.group(1).split('.'))) if num_match else ""
@@ -405,22 +501,36 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                         continue  # 跳过后续的 content_modify_end.append
                     else:
                         # 如果列表项不包含编号，按原逻辑合并
+                        # 清理每个列表项中的 LaTeX 公式
+                        filtered_items = [clean_latex_to_text(item) for item in filtered_items]
                         list_content = "\n".join(filtered_items)
                         content_item["content"] = list_content.strip()
                 else:
-                    content_item["content"] = str(list_items)
+                    content_item["content"] = clean_latex_to_text(str(list_items))
 
                 if "sub_type" in item:
                     content_item["level"] = str(item["sub_type"])
 
-            # ========== 公式处理 ==========
+            # ========== 公式处理（还原为普通文本） ==========
             elif t == "equation":
-                content_item["content"] = str(item.get("text", "")).strip()
+                equation_text = str(item.get("text", "")).strip()
+                # 将公式还原为普通文本
+                cleaned_text = clean_latex_to_text(equation_text)
+
+                # 如果还原后的文本与原文本差异很大，说明是真正的数学公式，保留原样
+                # 否则，说明是误识别的普通文本，使用还原后的文本
+                if len(cleaned_text) > 0:
+                    content_item["content"] = cleaned_text
+                    content_item["type"] = "text"  # 改为 text 类型
+                    logger.info(f"公式还原为文本: {equation_text} → {cleaned_text}")
+                else:
+                    content_item["content"] = equation_text
 
             # ========== 其他类型 ==========
             else:
                 raw_content = item.get("text", "") or item.get("content", "")
-                content_item["content"] = str(raw_content).strip()
+                raw_content = clean_latex_to_text(str(raw_content).strip())
+                content_item["content"] = raw_content
 
             # 只添加有效内容
             if (

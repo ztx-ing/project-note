@@ -48,10 +48,10 @@ def get_title_number(content):
 
 def _detect_front_cutoff_page(data):
     """
-    动态判断“前置页（封面 / 目录等）”截止到哪一页（优化版）：
+    动态判断“前置页（封面 / 目录等）”截止到哪一页 ：
 
     1. 先按 page_idx 聚合整页信息：
-       - 是否像目录页（目录/目次/TABLE OF CONTENTS/CONTENTS/CONTENT）
+       - 是否像目录页（目录/目次/TABLE OF CONTENTS/CONTENTS/CONTENT 等）
        - 是否包含编号标题（1 / 1.1 / 4.5.3 等）
        - 是否为某个附件的起始页（附件1 / 附录2 等）
        - 是否包含“第x章”这种章节标题
@@ -63,7 +63,7 @@ def _detect_front_cutoff_page(data):
          → 截止到第一个正文候选页的前一页
 
     4. 再否则：
-         → 整本书都当前置页（与旧逻辑保持一致）
+         → 整本书都当前置页
     """
     if not data:
         return -1
@@ -100,6 +100,8 @@ def _detect_front_cutoff_page(data):
         if (
             "目录" in text_all
             or "目次" in text_all
+            or "本文件包含下列内容" in text_all
+            or "Content" in upper_all
             or "TABLE OF CONTENTS" in upper_all
             or "CONTENTS" in upper_all
             or "CONTENT" in upper_all
