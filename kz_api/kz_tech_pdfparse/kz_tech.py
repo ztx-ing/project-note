@@ -1,4 +1,4 @@
-﻿#kz_tech.py
+﻿# kz_tech.py
 import json
 import os
 import threading
@@ -19,10 +19,11 @@ from config import (
     kz_output_dir as output_dir
 )
 
+from kz_api.kz_tech_pdfparse.get_tenantId import get_tenantId_from_request
 log = setup_logging()
 
 # 支持的图片后缀（统一用小写不带点）
-IMAGE_EXTENSIONS = {"png", "jpeg", "jpg", "webp", "gif", "bmp", "jp2","tif", "tiff"}
+IMAGE_EXTENSIONS = {"png", "jpeg", "jpg", "webp", "gif", "bmp", "jp2", "tif", "tiff"}
 
 dmc_util = DmcUtil()
 # 包装接口
@@ -36,6 +37,9 @@ def generate_uuid() -> str:
 
 @kz_tech.route("/technical/protocol", methods=["post"])
 def kz_tech_pdfparse():
+
+    tenantId = get_tenantId_from_request(request)
+
     # 关键优化：在请求上下文活跃时提前获取所有需要的请求数据
     raw_data = request.get_data()
     data = json.loads(raw_data)
@@ -77,22 +81,12 @@ def kz_tech_pdfparse():
 
             # 判断文件大小检查结果
             if file_size == -1:
-                # response_data = {
-                #     "id": generate_uuid(),
-                #     "event": "failed",
-                #     "data": {"failed_info": "服务端繁忙，多次调用无法获取文件大小"},
-                # }
                 fail_data = {"failed_info": "服务端繁忙，多次调用无法获取文件大小"}
                 yield f"id:{generate_uuid()}\n"
                 yield f"event:failed\n"
                 yield f"data: {json.dumps(fail_data, ensure_ascii=False)}\n\n"
                 return
             elif file_size > file_limit_size:
-                # response_data = {
-                #     "id": generate_uuid(),
-                #     "event": "failed",
-                #     "data": {"failed_info": "文件过大无法解析"},
-                # }
                 fail_data = {"failed_info": "文件过大无法解析"}
                 yield f"id:{generate_uuid()}\n"
                 yield f"event:failed\n"
@@ -155,8 +149,13 @@ def kz_tech_pdfparse():
                 try:
                     # 子线程使用独立日志器，避免依赖Flask上下文
                     log.info(f"开始处理PDF文件: {process_file_path}")
-                    # 执行PDF处理（此时操作不依赖任何Flask上下文）
-                    results = process_pdf(process_file_path, bucket, output_dir=output_dir)
+                    #  把 tenantId 一路传给 process_pdf
+                    results = process_pdf(
+                        process_file_path,
+                        bucket,
+                        output_dir=output_dir,
+                        tenantId=tenantId,
+                    )
                     log.info(f"PDF文件处理完成: {process_file_path}")
 
                 except Exception as e:
@@ -173,11 +172,6 @@ def kz_tech_pdfparse():
 
             # 发送心跳直到处理完成（每10秒一次）
             while not process_complete.is_set():
-                # heartbeat_data = {
-                #     "id": generate_uuid(),
-                #     "event": "heartbeat",
-                #     "data": {},
-                # }
                 heartbeat_data = {}
                 yield f"id:{generate_uuid()}\n"
                 yield f"event:heartbeat\n"
@@ -197,11 +191,6 @@ def kz_tech_pdfparse():
 
                 for i in range(0, total, batch_stream_size):
                     batch = results[i: i + batch_stream_size]
-                    # batch_data = {
-                    #     "id": generate_uuid(),
-                    #     "event": "message",
-                    #     "data": {"technical_protocol_data": batch},
-                    # }
                     batch_data = {"technical_protocol_data": batch}
                     yield f"id:{generate_uuid()}\n"
                     yield f"event:message\n"
@@ -210,24 +199,12 @@ def kz_tech_pdfparse():
                     if i + batch_stream_size < total:
                         time.sleep(0.1)
             else:
-                # res_data = {
-                #     "id": generate_uuid(),
-                #     "event": "message",
-                #     "data": {"technical_protocol_data": results},
-                # }
                 res_data_ = {"technical_protocol_data": results}
                 chunk_data = chunk_divide(res_data_)
                 res_data = {"technical_protocol_data": chunk_data}
                 yield f"id:{generate_uuid()}\n"
                 yield f"event:message\n"
                 yield f"data: {json.dumps(res_data, ensure_ascii=False)}\n\n"
-            # # 发送最终完成事件
-            # complete_data = {
-            #     "id": generate_uuid(),
-            #     "event": "SUCCESS",
-            #     "data": "所有解析结果已发送完成",
-            # }
-            # yield f"data: {json.dumps(complete_data, ensure_ascii=False)}\n\n"
 
         except Exception as e:
             # 捕获整个流程中的异常并返回
@@ -282,7 +259,6 @@ def download_file(dmcId, bucket, file_ext: str = "pdf", file_name: str | None = 
         f.write(response.content)
 
     return file_path
-
 
 
 app = Flask(__name__)

@@ -1,4 +1,5 @@
-﻿# ! -*- coding: utf-8 -*-
+﻿#kz_dmc_service.py
+# ! -*- coding: utf-8 -*-
 import json
 import requests
 from config import dmc_login, dmc_url, dmc_info, dmc_upload, dmc_download, dmc_username, dmc_pwdhash
