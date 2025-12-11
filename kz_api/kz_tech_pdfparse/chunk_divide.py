@@ -46,9 +46,16 @@ def get_title_number(content):
     return None
 
 
+def _safe_join_list(data):
+    """安全地将列表或字符串转换为字符串"""
+    if isinstance(data, list):
+        return " ".join(str(x) for x in data if x)
+    return str(data) if data else ""
+
+
 def _detect_front_cutoff_page(data):
     """
-    动态判断“前置页（封面 / 目录等）”截止到哪一页 ：
+    动态判断“前置页（封面 / 目录等）”截止到哪一页
 
     1. 先按 page_idx 聚合整页信息：
        - 是否像目录页（目录/目次/TABLE OF CONTENTS/CONTENTS/CONTENT 等）
@@ -91,20 +98,23 @@ def _detect_front_cutoff_page(data):
         )
 
         content = str(item.get("content", "") or "")
-        caption = str(item.get("caption", "") or "")
-        footnote = str(item.get("footnote", "") or "")
+
+        # ==== 修改：使用 _safe_join_list 处理列表 === =
+        caption = _safe_join_list(item.get("caption", []))
+        footnote = _safe_join_list(item.get("footnote", []))
+
         text_all = content + caption + footnote
         upper_all = text_all.upper()
 
         # ==== 目录页检测 ====
         if (
-            "目录" in text_all
-            or "目次" in text_all
-            or "本文件包含下列内容" in text_all
-            or "Content" in upper_all
-            or "TABLE OF CONTENTS" in upper_all
-            or "CONTENTS" in upper_all
-            or "CONTENT" in upper_all
+                "目录" in text_all
+                or "目次" in text_all
+                or "本文件包含下列内容" in text_all
+                or "Content" in upper_all
+                or "TABLE OF CONTENTS" in upper_all
+                or "CONTENTS" in upper_all
+                or "CONTENT" in upper_all
         ):
             info["has_toc_kw"] = True
 
@@ -118,7 +128,6 @@ def _detect_front_cutoff_page(data):
             info["has_attach_start"] = True
 
         # ==== “第x章”章节标题检测 ====
-        # 例如：“第一章 总则”“第1章 范围”
         if re.search(r"第[一二三四五六七八九十百0-9]+章", text_all):
             info["has_chapter_kw"] = True
 
@@ -136,7 +145,7 @@ def _detect_front_cutoff_page(data):
     # 2）否则用“第一个正文候选页前一页”作为前置页结束位置
     elif main_pages:
         front_cutoff = min(main_pages) - 1
-    # 3）再否则：整本书都当前置页（保持和原来一致）
+    # 3）再否则：整本书都当前置页
     else:
         front_cutoff = max_page_idx
 
@@ -165,12 +174,13 @@ def chunk_divide(data_json):
             except Exception:
                 page_idx = 0
 
-            # 提前拿一下 caption / footnote / 附件信息
-            caption = str(item.get("caption", "") or "")
-            footnote = str(item.get("footnote", "") or "")
+            # ==== 修改：使用 _safe_join_list 统一处理 === =
+            caption = _safe_join_list(item.get("caption", []))
+            footnote = _safe_join_list(item.get("footnote", []))
+
             is_atta, num = is_attachment(content, caption, footnote)
 
-            # ===== 0. 封面 / 目录 / 前置页：按“每页合并” =====
+            # ===== 0. 封面 / 目录 / 前置页：按"每页合并" =====
             if front_cutoff_page >= 0 and page_idx <= front_cutoff_page:
                 current_page = page_idx
 
@@ -190,15 +200,15 @@ def chunk_divide(data_json):
                         break
 
                     c = it.get("content", "") or ""
-                    cap = str(it.get("caption", "") or "")
-                    foo = str(it.get("footnote", "") or "")
+                    cap = _safe_join_list(it.get("caption", []))
+                    foo = _safe_join_list(it.get("footnote", []))
                     full_content = cap + c + foo
 
                     if full_content and full_content.strip():
                         merged_contents.append(full_content)
                         merged_items.append(it)
 
-                    i += 1  # 注意：这里在循环里推进 i
+                    i += 1
 
                 # 聚合当前页的图片 / 表格 dmc_id
                 img_dmc_id_list = []
@@ -215,18 +225,17 @@ def chunk_divide(data_json):
                     technical_protocol_data.append({
                         "id": str(idx),
                         "content": "\n".join(merged_contents),
-                        "page_idx": [str(current_page)],  # 一页一个 chunk
+                        "page_idx": [str(current_page)],
                         "table_dmc_id_list": table_dmc_id_list,
                         "img_dmc_id_list": img_dmc_id_list,
                     })
                     idx += 1
 
-                # 这一页处理完，继续 while 顶部
                 continue
 
             # ===== 1. 主编号合并逻辑（如 "2", "4.5" 等） =====
             num_match = is_main_number(content)
-            if num_match and page_idx > front_cutoff_page and not is_atta:
+            if num_match and page_idx > front_cutoff_page and not (is_atta and num > 0):
                 page_idx_list = [str(page_idx)]
                 this_number = get_number(content)
 
@@ -241,8 +250,15 @@ def chunk_divide(data_json):
                         next_page_idx = int(next_item.get("page_idx", "0"))
                     except Exception:
                         next_page_idx = 0
+
+                    # ==== 修改：使用 _safe_join_list 处理 === =
+                    next_caption = _safe_join_list(next_item.get("caption", []))
+                    next_footnote = _safe_join_list(next_item.get("footnote", []))
+
+                    # ==== 检查下一个块是否是主编号或附件 === =
                     next_num_match = is_main_number(next_content)
                     next_number = get_number(next_content) if next_num_match else None
+                    next_is_atta, next_num = is_attachment(next_content, next_caption, next_footnote)
 
                     # 如果遇到下级编号，且属于当前主编号，则停止
                     if next_num_match and next_number and next_number != this_number and next_number.startswith(
@@ -250,6 +266,10 @@ def chunk_divide(data_json):
                         break
                     # 如果遇到其他主编号，停止
                     if next_num_match and next_number != this_number:
+                        break
+
+                    # ==== 新增：如果遇到附件的开头，也停止合并 === =
+                    if next_is_atta and next_num > 0:
                         break
 
                     merged_contents.append(next_content)
@@ -280,7 +300,8 @@ def chunk_divide(data_json):
             # ===== 2. 附件分割处理逻辑 =====
             if is_atta and num > 0 and page_idx > front_cutoff_page:
                 page_idx_list = [str(page_idx)]
-                content_ = caption + content + footnote
+                # ==== 修改：安全拼接内容 === =
+                content_ = caption + "\n" + content + "\n" + footnote
 
                 merged_contents = [content_]
                 merged_items = [item]
@@ -293,12 +314,22 @@ def chunk_divide(data_json):
                         next_page_idx = int(next_item.get("page_idx", "0"))
                     except Exception:
                         next_page_idx = 0
-                    next_caption = str(next_item.get("caption", "") or "")
-                    next_footnote = str(next_item.get("footnote", "") or "")
+
+                    # ==== 修改：使用 _safe_join_list 处理 === =
+                    next_caption = _safe_join_list(next_item.get("caption", []))
+                    next_footnote = _safe_join_list(next_item.get("footnote", []))
+
                     next_is_atta, next_num = is_attachment(next_content, next_caption, next_footnote)
-                    if next_num == num + 1:
+
+                    # ==== 修改：只要遇到新的附件（且编号不同），就停止合并 === =
+                    if next_is_atta and next_num > 0 and next_num != num:
                         break
-                    next_content_ = next_caption + next_content + next_footnote
+
+                    # 另外，如果遇到主编号（如 "5.1"），也应该停止，防止附件吃掉后续正文
+                    if is_main_number(next_content):
+                        break
+
+                    next_content_ = next_caption + "\n" + next_content + "\n" + next_footnote
                     merged_contents.append(next_content_)
                     merged_items.append(next_item)
                     page_idx_list.append(str(next_page_idx))
