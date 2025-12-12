@@ -399,8 +399,14 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                     os.makedirs(img_temp_path, exist_ok=True)
                     save_base64_image(image_code, img_temp_all_path)
 
+                    # 带后缀的文件名（非常关键）
+                    image_filename = image_url.name  # xxx.jpg / xxx.png
+
                     dmc_id = dmcutil.upload_file(
-                        bucket, image_url.stem, img_temp_all_path, tenantId=tenantId
+                        bucket,
+                        image_filename,
+                        img_temp_all_path,
+                        tenantId=tenantId
                     )
 
                     content_item["content"] = "<image></image>"
@@ -427,9 +433,15 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                         os.makedirs(img_temp_path, exist_ok=True)
                         save_base64_image(table_image_code, img_temp_all_path)
 
+                        table_image_filename = table_image_url.name  # xxx.jpg
+
                         table_dmc_id = dmcutil.upload_file(
-                            bucket, table_image_url.stem, img_temp_all_path, tenantId=tenantId
+                            bucket,
+                            table_image_filename,
+                            img_temp_all_path,
+                            tenantId=tenantId
                         )
+
                         content_item["table_dmc_id"] = table_dmc_id
                     except Exception as e:
                         logger.error(f"表格截图上传失败: {e}")
