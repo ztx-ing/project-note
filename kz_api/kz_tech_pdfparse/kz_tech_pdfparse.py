@@ -4,6 +4,7 @@ import json
 import os
 import re
 import traceback
+import html
 from pathlib import Path
 from typing import List
 from tqdm import tqdm
@@ -126,11 +127,11 @@ def save_base64_image(encoded_str, output_path):
 
 def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int = 1000) -> bool:
     """
-    基于物理位置和内容重复性判断是否为页眉页脚（即使被误分类为table等其他类型）
-
+    基于物理位置判断是否为页眉页脚（兼容横向和纵向页面）
+    
     :param item: 当前待判断的内容块
-    :param all_items: 所有内容块列表
-    :param page_height: 页面高度（默认1000，实际可从bbox推算）
+    :param all_items: 所有内容块列表（用于推算页面高度）
+    :param page_height: 页面高度（默认1000，会自动从bbox推算）
     :return: True表示疑似页眉页脚
     """
     bbox = item.get("bbox", [])
@@ -139,50 +140,33 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
 
     x1, y1, x2, y2 = bbox
     page_idx = item.get("page_idx", 0)
-
-    # ========== 判定标准1：物理位置 ==========
-    # 页眉：Y坐标在页面顶部区域（通常 < 150）
-    # 页脚：Y坐标在页面底部区域（通常 > 850，假设页面高度1000）
-    HEADER_THRESHOLD = 150  # 页眉区域阈值
-    FOOTER_THRESHOLD = 850  # 页脚区域阈值
-
-    is_in_header_area = y2 < HEADER_THRESHOLD  # 内容底部坐标小于阈值
-    is_in_footer_area = y1 > FOOTER_THRESHOLD  # 内容顶部坐标大于阈值
-
-    if not (is_in_header_area or is_in_footer_area):
-        return False  # 不在页眉页脚物理区域
-
-    # ========== 判定标准2：内容重复率 ==========
-    # 提取当前块的文本内容
-    current_text = extract_text_from_item(item)
-    if not current_text or len(current_text.strip()) < 5:
-        return False  # 文本太短，不足以判断
-
-    # 统计在其他页面相同位置出现的相似文本
-    similar_count = 0
+    
+    # ========== 动态推算当前页面的实际高度 ==========
+    # 从同一页的所有元素中找到最大的 y 坐标值（近似于页面高度）
+    page_max_y = 0
     for other_item in all_items:
-        # 跳过同一页
         if other_item.get("page_idx") == page_idx:
-            continue
-
-        other_bbox = other_item.get("bbox", [])
-        if len(other_bbox) != 4:
-            continue
-
-        ox1, oy1, ox2, oy2 = other_bbox
-
-        # 检查位置是否相似（Y坐标相近，允许±20误差）
-        y_similar = abs(y1 - oy1) < 20 and abs(y2 - oy2) < 20
-        if not y_similar:
-            continue
-
-        # 检查文本内容是否相似
-        other_text = extract_text_from_item(other_item)
-        if text_similarity(current_text, other_text) > 0.8:  # 相似度>80%
-            similar_count += 1
-
-    # 如果在3个以上页面的相同位置出现相似内容，判定为页眉页脚
-    return similar_count >= 3
+            other_bbox = other_item.get("bbox", [])
+            if len(other_bbox) == 4:
+                page_max_y = max(page_max_y, other_bbox[3])  # 取 y2 的最大值
+    
+    # 如果没有找到有效的页面高度，使用默认值
+    if page_max_y == 0:
+        page_max_y = page_height
+    
+    # ========== 使用相对比例判断（适配横向和纵向页面） ==========
+    HEADER_RATIO = 0.115  # 页眉区域占页面高度的比例（前11.5%）
+    FOOTER_RATIO = 0.91  # 页脚区域占页面高度的比例（后9%）
+    
+    header_threshold = page_max_y * HEADER_RATIO
+    footer_threshold = page_max_y * FOOTER_RATIO
+    
+    is_in_header_area = y2 < header_threshold
+    is_in_footer_area = y1 > footer_threshold
+    
+    
+    # 只要在页眉或页脚区域,就判定为页眉页脚
+    return is_in_header_area or is_in_footer_area
 
 
 def extract_text_from_item(item: dict) -> str:
@@ -235,7 +219,7 @@ def text_similarity(text1: str, text2: str) -> float:
 def clean_latex_to_text(text: str) -> str:
     """
     将误识别为 LaTeX 公式的文本还原为普通文本
-    处理常见的数学符号：~、±、℃、°等
+    处理常见的数学符号：~、±、℃、°、希腊字母等
 
     :param text: 可能包含 LaTeX 命令的文本
     :return: 清理后的文本
@@ -244,9 +228,8 @@ def clean_latex_to_text(text: str) -> str:
         return text
 
     # ========== 第一步：检测是否为数学片段 ==========
-    # 如果包含 $ 符号或大量 LaTeX 命令，认为是数学片段
     has_math_delimiters = '$' in text
-    has_latex_commands = bool(re.search(r'\\(sim|pm|circ|mathrm|degree|times|cdot)', text))
+    has_latex_commands = bool(re.search(r'\\(sim|pm|circ|mathrm|degree|times|cdot|left|right|theta|text|min|max)', text))
 
     if not (has_math_delimiters or has_latex_commands):
         return text  # 不是数学片段，直接返回
@@ -255,68 +238,102 @@ def clean_latex_to_text(text: str) -> str:
     cleaned = text.replace('$', '')
 
     # ========== 第三步：归一化反斜杠 ==========
-    # \\\\ → \\
     cleaned = re.sub(r'\\\\+', r'\\', cleaned)
 
-    # ========== 第四步：替换常见 LaTeX 命令（按优先级顺序） ==========
+    # ========== 第四步：处理括号命令 ==========
+    # \left( 和 \right) → 普通括号
+    cleaned = cleaned.replace(r'\left(', '(')
+    cleaned = cleaned.replace(r'\right)', ')')
+    cleaned = cleaned.replace(r'\left[', '[')
+    cleaned = cleaned.replace(r'\right]', ']')
+    cleaned = cleaned.replace(r'\left\{', '{')
+    cleaned = cleaned.replace(r'\right\}', '}')
 
-    # 1. 先处理温度符号（完整表达式，优先级最高）
-    # 匹配各种温度写法：^\circ C, ^{\circ}C, ^\circ\mathrm{C} 等
+    # ========== 第五步：处理希腊字母 ==========
+    greek_letters = {
+        r'\theta': 'θ',
+        r'\alpha': 'α',
+        r'\beta': 'β',
+        r'\gamma': 'γ',
+        r'\delta': 'δ',
+        r'\epsilon': 'ε',
+        r'\lambda': 'λ',
+        r'\mu': 'μ',
+        r'\pi': 'π',
+        r'\sigma': 'σ',
+        r'\tau': 'τ',
+        r'\phi': 'φ',
+        r'\omega': 'ω',
+        r'\Delta': 'Δ',
+        r'\Omega': 'Ω',
+    }
+    
+    for latex_symbol, unicode_char in greek_letters.items():
+        cleaned = cleaned.replace(latex_symbol, unicode_char)
+
+    # ========== 第六步：处理温度符号（完整表达式，优先级最高） ==========
     cleaned = re.sub(r'\^\{?\\circ\}?\s*\\mathrm\{C\}', '℃', cleaned)
     cleaned = re.sub(r'\^\{?\\circ\}?\s*C', '℃', cleaned)
     cleaned = re.sub(r'\\degree\s*\\mathrm\{C\}', '℃', cleaned)
     cleaned = re.sub(r'\\degree\s*C', '℃', cleaned)
 
-    # 2. 处理剩余的度数符号
+    # ========== 第七步：处理剩余的度数符号 ==========
     cleaned = re.sub(r'\^\{?\\circ\}?', '°', cleaned)
     cleaned = re.sub(r'\\circ', '°', cleaned)
     cleaned = re.sub(r'\\degree', '°', cleaned)
 
-    # 3. 处理其他数学符号
+    # ========== 第八步：处理其他数学符号 ==========
     replacements = {
-        r'\\sim': '~',  # 波浪号
-        r'\\pm': '±',  # 正负号
-        r'\\times': '×',  # 乘号
-        r'\\cdot': '·',  # 点乘
-        r'\\div': '÷',  # 除号
-
+        r'\\sim': '~',
+        r'\\pm': '±',
+        r'\\times': 'X',
+        r'\\cdot': '·',
+        r'\\div': '÷',
+        r'\\leqslant': '≤',
+        r'\\geqslant': '≥',
+        r'\\leq': '≤',
+        r'\\geq': '≥',
+        r'\\approx': '≈',
+        r'\\neq': '≠',
+        
+        # 数学运算符
+        r'\\min': 'min',
+        r'\\max': 'max',
+        r'\\sum': 'Σ',
+        r'\\prod': 'Π',
+        r'\\int': '∫',
+        
         # 文本命令
-        r'\\mathrm\{([^}]+)\}': r'\1',  # \mathrm{C} → C
-        r'\\text\{([^}]+)\}': r'\1',  # \text{...} → ...
-
+        r'\\mathrm\{([^}]+)\}': r'\1',
+        r'\\text\{([^}]+)\}': r'\1',
+        r'\\mathbf\{([^}]+)\}': r'\1',
+        
         # 空格命令
-        r'\\,': ' ',  # 小空格
-        r'\\;': ' ',  # 中等空格
-        r'\\quad': ' ',  # 大空格
-        r'\\qquad': '  ',  # 更大空格
-        r'\\ ': ' ',  # 转义空格
+        r'\\,': ' ',
+        r'\\;': ' ',
+        r'\\quad': ' ',
+        r'\\qquad': '  ',
+        r'\\ ': ' ',
     }
 
     for pattern, replacement in replacements.items():
         cleaned = re.sub(pattern, replacement, cleaned)
 
-    # ========== 第五步：处理上下标符号 ==========
-    # 移除孤立的上标符号 ^ 和下标符号 _（前后没有有意义内容的）
-    cleaned = re.sub(r'\^(?![0-9a-zA-Z])', '', cleaned)  # 移除后面不跟字符的 ^
-    cleaned = re.sub(r'_(?![0-9a-zA-Z])', '', cleaned)  # 移除后面不跟字符的 _
+    # ========== 第九步：处理上下标符号 ==========
+    cleaned = re.sub(r'\^(?![0-9a-zA-Z])', '', cleaned)
+    cleaned = re.sub(r'_(?![0-9a-zA-Z])', '', cleaned)
+    cleaned = re.sub(r'\^\{([0-9]+)\}', r'^\1', cleaned)
+    cleaned = re.sub(r'_\{([0-9]+)\}', r'_\1', cleaned)
 
-    # 简化上下标（保留有意义的，如数字上标）
-    cleaned = re.sub(r'\^\{([0-9]+)\}', r'^\1', cleaned)  # ^{2} → ^2
-    cleaned = re.sub(r'_\{([0-9]+)\}', r'_\1', cleaned)  # _{2} → _2
-
-    # ========== 第六步：移除多余的花括号 ==========
-    # 移除空花括号 {}
+    # ========== 第十步：移除多余的花括号 ==========
     cleaned = re.sub(r'\{\}', '', cleaned)
-
-    # 移除单个字符的花括号 {X} → X（多次执行以处理嵌套）
-    for _ in range(3):  # 重复3次以处理嵌套情况
+    for _ in range(3):
         cleaned = re.sub(r'\{([^{}])\}', r'\1', cleaned)
 
-    # ========== 第七步：清理多余空格 ==========
+    # ========== 第十一步：清理多余空格 ==========
     cleaned = re.sub(r'\s+', ' ', cleaned).strip()
 
-    # ========== 第八步：最终清理孤立符号 ==========
-    # 移除所有剩余的孤立 ^ 和 _
+    # ========== 第十二步：最终清理孤立符号 ==========
     cleaned = re.sub(r'[\^_]', '', cleaned)
 
     return cleaned
@@ -421,7 +438,23 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                 content_item["footnote"] = item.get("table_footnote", [])
 
                 table_body = item.get("table_body", "")
-                content_item["content"] = table_body
+                # 添加HTML解码，还原转义字符
+                table_body = html.unescape(table_body)
+                
+                # ========== 可选：将 caption 和 footnote 合并到 content 中 ==========
+                caption_text = "\n".join(item.get("table_caption", []))
+                footnote_text = "\n".join(item.get("table_footnote", []))
+                
+                # 组合完整的表格内容
+                full_content = []
+                if caption_text:
+                    full_content.append(f"{caption_text}")
+                full_content.append(table_body)
+                if footnote_text:
+                    full_content.append(f"{footnote_text}")
+                
+                content_item["content"] = "\n\n".join(full_content)
+                # ========== 可选结束 ==========
 
                 img_path = item.get("img_path")
                 if img_path:
@@ -583,21 +616,21 @@ def delete_pdf_files(pdf_path: str) -> None:
         print(f"删除文件 {pdf_path} 时出错: {str(e)}")
 
 
-# def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
-#     """
-#     保存 MinerU 返回的完整 JSON 结果
-#     :param result: upload_pdf_file 返回的完整结果
-#     :param output_file: 输出文件路径
-#     """
-#     try:
-#         with open(output_file, "w", encoding="utf-8") as f:
-#             json.dump(result, f, ensure_ascii=False, indent=2)
-#
-#         print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
-#         return output_file
-#     except Exception as e:
-#         print(f"保存完整 JSON 失败: {e}")
-#         return None
+def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
+    """
+    保存 MinerU 返回的完整 JSON 结果
+    :param result: upload_pdf_file 返回的完整结果
+    :param output_file: 输出文件路径
+    """
+    try:
+        with open(output_file, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+
+        print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
+        return output_file
+    except Exception as e:
+        print(f"保存完整 JSON 失败: {e}")
+        return None
 
 
 def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | None = None):
@@ -612,8 +645,8 @@ def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | Non
     file_name = path_obj.stem
 
     # 调试解析使用   保存完整的 MinerU 返回结果
-    # complete_json_file = f"mineru_complete_{file_name}.json"
-    # save_mineru_complete_json(result, complete_json_file)
+    complete_json_file = f"mineru_complete_{file_name}.json"
+    save_mineru_complete_json(result, complete_json_file)
 
     # 解析处理结果
     content_list = result["results"][file_name]["content_list"]
