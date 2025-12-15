@@ -128,7 +128,7 @@ def save_base64_image(encoded_str, output_path):
 def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int = 1000) -> bool:
     """
     基于物理位置判断是否为页眉页脚（兼容横向和纵向页面）
-
+    
     :param item: 当前待判断的内容块
     :param all_items: 所有内容块列表（用于推算页面高度）
     :param page_height: 页面高度（默认1000，会自动从bbox推算）
@@ -140,7 +140,7 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
 
     x1, y1, x2, y2 = bbox
     page_idx = item.get("page_idx", 0)
-
+    
     # ========== 动态推算当前页面的实际高度 ==========
     # 从同一页的所有元素中找到最大的 y 坐标值（近似于页面高度）
     page_max_y = 0
@@ -149,21 +149,22 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
             other_bbox = other_item.get("bbox", [])
             if len(other_bbox) == 4:
                 page_max_y = max(page_max_y, other_bbox[3])  # 取 y2 的最大值
-
+    
     # 如果没有找到有效的页面高度，使用默认值
     if page_max_y == 0:
         page_max_y = page_height
-
+    
     # ========== 使用相对比例判断（适配横向和纵向页面） ==========
     HEADER_RATIO = 0.115  # 页眉区域占页面高度的比例（前11.5%）
     FOOTER_RATIO = 0.91  # 页脚区域占页面高度的比例（后9%）
-
+    
     header_threshold = page_max_y * HEADER_RATIO
     footer_threshold = page_max_y * FOOTER_RATIO
-
+    
     is_in_header_area = y2 < header_threshold
     is_in_footer_area = y1 > footer_threshold
-
+    
+    
     # 只要在页眉或页脚区域,就判定为页眉页脚
     return is_in_header_area or is_in_footer_area
 
@@ -219,6 +220,7 @@ def clean_latex_to_text(text: str) -> str:
     """
     将误识别为 LaTeX 公式的文本还原为普通文本
     处理常见的数学符号：~、±、℃、°、希腊字母等
+
     :param text: 可能包含 LaTeX 命令的文本
     :return: 清理后的文本
     """
@@ -227,8 +229,7 @@ def clean_latex_to_text(text: str) -> str:
 
     # ========== 第一步：检测是否为数学片段 ==========
     has_math_delimiters = '$' in text
-    has_latex_commands = bool(
-        re.search(r'\\(sim|pm|circ|mathrm|degree|times|cdot|left|right|theta|text|min|max)', text))
+    has_latex_commands = bool(re.search(r'\\(sim|pm|circ|mathrm|degree|times|cdot|left|right|theta|text|min|max)', text))
 
     if not (has_math_delimiters or has_latex_commands):
         return text  # 不是数学片段，直接返回
@@ -266,7 +267,7 @@ def clean_latex_to_text(text: str) -> str:
         r'\Delta': 'Δ',
         r'\Omega': 'Ω',
     }
-
+    
     for latex_symbol, unicode_char in greek_letters.items():
         cleaned = cleaned.replace(latex_symbol, unicode_char)
 
@@ -294,19 +295,19 @@ def clean_latex_to_text(text: str) -> str:
         r'\\geq': '≥',
         r'\\approx': '≈',
         r'\\neq': '≠',
-
+        
         # 数学运算符
         r'\\min': 'min',
         r'\\max': 'max',
         r'\\sum': 'Σ',
         r'\\prod': 'Π',
         r'\\int': '∫',
-
+        
         # 文本命令
         r'\\mathrm\{([^}]+)\}': r'\1',
         r'\\text\{([^}]+)\}': r'\1',
         r'\\mathbf\{([^}]+)\}': r'\1',
-
+        
         # 空格命令
         r'\\,': ' ',
         r'\\;': ' ',
@@ -439,11 +440,11 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                 table_body = item.get("table_body", "")
                 # 添加HTML解码，还原转义字符
                 table_body = html.unescape(table_body)
-
+                
                 # ========== 可选：将 caption 和 footnote 合并到 content 中 ==========
                 caption_text = "\n".join(item.get("table_caption", []))
                 footnote_text = "\n".join(item.get("table_footnote", []))
-
+                
                 # 组合完整的表格内容
                 full_content = []
                 if caption_text:
@@ -451,7 +452,7 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                 full_content.append(table_body)
                 if footnote_text:
                     full_content.append(f"{footnote_text}")
-
+                
                 content_item["content"] = "\n\n".join(full_content)
                 # ========== 可选结束 ==========
 
