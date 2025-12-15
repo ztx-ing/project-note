@@ -616,21 +616,21 @@ def delete_pdf_files(pdf_path: str) -> None:
         print(f"删除文件 {pdf_path} 时出错: {str(e)}")
 
 
-def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
-    """
-    保存 MinerU 返回的完整 JSON 结果
-    :param result: upload_pdf_file 返回的完整结果
-    :param output_file: 输出文件路径
-    """
-    try:
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False, indent=2)
-
-        print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
-        return output_file
-    except Exception as e:
-        print(f"保存完整 JSON 失败: {e}")
-        return None
+# def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
+#     """
+#     保存 MinerU 返回的完整 JSON 结果
+#     :param result: upload_pdf_file 返回的完整结果
+#     :param output_file: 输出文件路径
+#     """
+#     try:
+#         with open(output_file, "w", encoding="utf-8") as f:
+#             json.dump(result, f, ensure_ascii=False, indent=2)
+#
+#         print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
+#         return output_file
+#     except Exception as e:
+#         print(f"保存完整 JSON 失败: {e}")
+#         return None
 
 
 def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | None = None):
@@ -645,8 +645,8 @@ def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | Non
     file_name = path_obj.stem
 
     # 调试解析使用   保存完整的 MinerU 返回结果
-    complete_json_file = f"mineru_complete_{file_name}.json"
-    save_mineru_complete_json(result, complete_json_file)
+    # complete_json_file = f"mineru_complete_{file_name}.json"
+    # save_mineru_complete_json(result, complete_json_file)
 
     # 解析处理结果
     content_list = result["results"][file_name]["content_list"]
