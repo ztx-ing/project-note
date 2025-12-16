@@ -363,19 +363,23 @@ def chunk_divide(data_json):
         print(traceback.format_exc())
         technical_protocol_data = []
 
-    # ====== parent_title_list 处理：去掉本级标题，并将其放到前面 ======
+    # ====== parent_title_list 处理 ======
     technical_protocol_data_new = []
     title_pattern = r'^(\d+(?:\.\d+)*)'
 
-    # 先把所有标题映射出来，方便快速查父标题
-    title_to_content = {}
-    for item in technical_protocol_data:
+    # 第一步：构建标题索引（记录每个编号的所有出现位置）
+    title_index = {}  # {编号: [(索引位置, 完整内容), ...]}
+    for idx, item in enumerate(technical_protocol_data):
         content = item.get("content", "")
         m = re.match(title_pattern, content.strip())
         if m:
-            title_to_content[m.group(1)] = content
+            title_num = m.group(1)
+            if title_num not in title_index:
+                title_index[title_num] = []
+            title_index[title_num].append((idx, content))
 
-    for item in technical_protocol_data:
+    # 第二步：为每个条目查找正确的父标题
+    for idx, item in enumerate(technical_protocol_data):
         content = item.get("content", "")
         m = re.match(title_pattern, content.strip())
         parent_title_list = []
@@ -384,13 +388,25 @@ def chunk_divide(data_json):
             current_title = m.group(1)
             parts = current_title.split('.')
 
-            # 从父级开始查（不包含自己）
+            # 从最近的父级向上查找
             for level_idx in range(len(parts) - 1, 0, -1):
                 parent_title = ".".join(parts[:level_idx])
-                if parent_title in title_to_content:
-                    parent_title_list.append(title_to_content[parent_title])
-                else:
-                    break
+                
+                # 在 title_index 中查找父编号
+                if parent_title in title_index:
+                    # 关键修改：找到**当前条目之前**最接近的那个父标题
+                    candidates = title_index[parent_title]
+                    
+                    # 过滤出在当前条目之前的所有父标题候选
+                    valid_candidates = [(pos, txt) for pos, txt in candidates if pos < idx]
+                    
+                    if valid_candidates:
+                        # 选择距离当前条目最近的那个
+                        closest_parent = max(valid_candidates, key=lambda x: x[0])
+                        parent_title_list.append(closest_parent[1])
+                    else:
+                        # 如果没有找到之前的，说明结构有问题，跳出循环
+                        break
 
         ordered_item = {
             "id": item.get("id"),
