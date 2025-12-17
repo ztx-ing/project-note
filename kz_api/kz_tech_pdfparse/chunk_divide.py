@@ -15,9 +15,58 @@ def is_attachment(content, caption, footnote):
     return has_kw, int(m.group(1)) if m else 0
 
 
-def is_main_number(content):
+def is_main_number_with_level(content, item):
+    """
+    增强版的标题判断：根据编号类型和 text_level 综合判定
+    
+    判定规则：
+    1. 多级编号（如 5.2.2.1）：直接判定为标题，不依赖 text_level
+    2. 单级编号 + 点 + 空格（如 1. ）：必须有 text_level 才判定为标题
+    3. 其他情况：判定为正文
+    
+    :param content: 内容文本
+    :param item: 完整的 item 字典
+    :return: 匹配结果（如果是标题则返回 Match 对象，否则返回 None）
+    """
     if not isinstance(content, (str, bytes)):
-        return None  # 或者返回一个默认值
+        return None
+    
+    # 【关键修改】修改正则表达式，支持以下格式：
+    # 1 文本 | 1. 文本 | 1.2 文本 | 1.2. 文本
+    # 捕获组说明：
+    # - group(1): 完整编号（如 "1" 或 "1.2.3"）
+    # - group(3): 编号后的分隔符（点或空格，可选）
+    num_match = re.match(r"^(\d+(\.\d+)*)\.?\s+", content)
+    if not num_match:
+        return None
+    
+    # 获取编号部分
+    number_part = num_match.group(1)  # 如 "1" 或 "5.2.2.1"
+    
+    # 第二步：区分多级编号和单级编号
+    # 多级编号：包含至少一个点（如 "1.1", "5.2.2.1"）
+    # 单级编号：不包含点（如 "1", "2"）
+    is_multilevel = '.' in number_part
+    
+    # 第三步：根据编号类型判定
+    if is_multilevel:
+        # 多级编号：直接判定为标题，不依赖 text_level
+        return num_match
+    else:
+        # 单级编号：必须有 text_level 才判定为标题
+        text_level = item.get("text_level")
+        if text_level is not None and str(text_level).strip() != "":
+            return num_match  # 有 text_level，判定为标题
+        else:
+            return None  # 无 text_level，判定为正文
+
+
+def is_main_number(content):
+    """
+    保留原有的简单正则匹配（用于前置页检测）
+    """
+    if not isinstance(content, (str, bytes)):
+        return None
     # 匹配如 "2", "2.1", "4.5", "4.5.4" 开头（后面可以是空格或字符）
     return re.match(r"^(\d+(\.\d+)*)([\s.])", content)
 
@@ -55,20 +104,18 @@ def _safe_join_list(data):
 
 def _detect_front_cutoff_page(data):
     """
-    动态判断“前置页（封面 / 目录等）”截止到哪一页
-
+    动态判断"前置页（封面 / 目录等）"截止到哪一页
     1. 先按 page_idx 聚合整页信息：
        - 是否像目录页（目录/目次/TABLE OF CONTENTS/CONTENTS/CONTENT 等）
        - 是否包含编号标题（1 / 1.1 / 4.5.3 等）
        - 是否为某个附件的起始页（附件1 / 附录2 等）
-       - 是否包含“第x章”这种章节标题
-
+       - 是否包含"第x章"这种章节标题
+       - 【新增】是否包含真正的标题（有 text_level 的单级编号）
     2. 如果有目录页：
-         → 截止到最后一个目录页
+         → 截止到最后一个目录页（但不能包含正文标题页）
+    3. 否则，如果有"正文候选页"（编号标题 / 附件 / 第x章）：
 
-    3. 否则，如果有“正文候选页”（编号标题 / 附件 / 第x章）：
          → 截止到第一个正文候选页的前一页
-
     4. 再否则：
          → 整本书都当前置页
     """
@@ -94,12 +141,13 @@ def _detect_front_cutoff_page(data):
                 "has_main_num": False,
                 "has_attach_start": False,
                 "has_chapter_kw": False,
+                "has_real_title": False,  # 【新增】是否有真正的标题
             },
         )
 
         content = str(item.get("content", "") or "")
 
-        # ==== 修改：使用 _safe_join_list 处理列表 === =
+        # ==== 修改：使用 _safe_join_list 处理列表 ====
         caption = _safe_join_list(item.get("caption", []))
         footnote = _safe_join_list(item.get("footnote", []))
 
@@ -122,12 +170,16 @@ def _detect_front_cutoff_page(data):
         if is_main_number(content):
             info["has_main_num"] = True
 
+        # 【新增】检测是否为真正的标题（有 text_level 的单级编号）
+        if is_main_number_with_level(content, item):
+            info["has_real_title"] = True
+
         # ==== 附件起始检测 ====
         is_atta, num = is_attachment(content, caption, footnote)
         if is_atta and num > 0:
             info["has_attach_start"] = True
 
-        # ==== “第x章”章节标题检测 ====
+        # ==== "第x章"章节标题检测 ====
         if re.search(r"第[一二三四五六七八九十百0-9]+章", text_all):
             info["has_chapter_kw"] = True
 
@@ -138,11 +190,20 @@ def _detect_front_cutoff_page(data):
         for p, info in page_info.items()
         if info["has_main_num"] or info["has_attach_start"] or info["has_chapter_kw"]
     ]
+    # 【新增】收集包含真正标题的页面
+    real_title_pages = [p for p, info in page_info.items() if info["has_real_title"]]
 
     # 1）优先用目录页作为前置页结束位置
     if toc_pages:
         front_cutoff = max(toc_pages)
-    # 2）否则用“第一个正文候选页前一页”作为前置页结束位置
+        # 【关键修改】如果目录页之后紧跟着真正的标题页，则前置页截止到目录页
+        # 如果目录页和标题页在同一页，则前置页截止到该页的前一页
+        if real_title_pages:
+            first_real_title_page = min(real_title_pages)
+            if first_real_title_page <= front_cutoff:
+                # 标题页在目录页范围内或之前，前置页截止到标题页的前一页
+                front_cutoff = first_real_title_page - 1
+    # 2）否则用"第一个正文候选页前一页"作为前置页结束位置
     elif main_pages:
         front_cutoff = min(main_pages) - 1
     # 3）再否则：整本书都当前置页
@@ -174,7 +235,6 @@ def chunk_divide(data_json):
             except Exception:
                 page_idx = 0
 
-            # ==== 修改：使用 _safe_join_list 统一处理 === =
             caption = _safe_join_list(item.get("caption", []))
             footnote = _safe_join_list(item.get("footnote", []))
 
@@ -183,7 +243,6 @@ def chunk_divide(data_json):
             # ===== 0. 封面 / 目录 / 前置页：按"每页合并" =====
             if front_cutoff_page >= 0 and page_idx <= front_cutoff_page:
                 current_page = page_idx
-
                 merged_contents = []
                 merged_items = []
 
@@ -234,7 +293,8 @@ def chunk_divide(data_json):
                 continue
 
             # ===== 1. 主编号合并逻辑（如 "2", "4.5" 等） =====
-            num_match = is_main_number(content)
+            # 【核心修改】使用增强版的标题判断
+            num_match = is_main_number_with_level(content, item)
             if num_match and page_idx > front_cutoff_page and not (is_atta and num > 0):
                 page_idx_list = [str(page_idx)]
                 this_number = get_number(content)
@@ -251,26 +311,36 @@ def chunk_divide(data_json):
                     except Exception:
                         next_page_idx = 0
 
-                    # ==== 修改：使用 _safe_join_list 处理 === =
                     next_caption = _safe_join_list(next_item.get("caption", []))
                     next_footnote = _safe_join_list(next_item.get("footnote", []))
 
-                    # ==== 检查下一个块是否是主编号或附件 === =
-                    next_num_match = is_main_number(next_content)
+                    # 检查下一个块的类型
+                    next_type = next_item.get("type", "")
+                    
+                    # 【核心修改】使用增强版的标题判断
+                    next_num_match = is_main_number_with_level(next_content, next_item)
                     next_number = get_number(next_content) if next_num_match else None
                     next_is_atta, next_num = is_attachment(next_content, next_caption, next_footnote)
 
-                    # 如果遇到下级编号，且属于当前主编号，则停止
+                    # 如果遇到下级编号,且属于当前主编号,则停止
                     if next_num_match and next_number and next_number != this_number and next_number.startswith(
                             this_number + "."):
                         break
-                    # 如果遇到其他主编号，停止
+                    # 如果遇到其他主编号,停止
                     if next_num_match and next_number != this_number:
                         break
 
-                    # ==== 新增：如果遇到附件的开头，也停止合并 === =
+                    # 如果遇到附件的开头,也停止合并
                     if next_is_atta and next_num > 0:
                         break
+
+                    # ===== list类型合并（不判断为标题） =====
+                    if next_type == "list":
+                        merged_contents.append(next_content)
+                        merged_items.append(next_item)
+                        page_idx_list.append(str(next_page_idx))
+                        i += 1
+                        continue
 
                     merged_contents.append(next_content)
                     merged_items.append(next_item)
@@ -300,7 +370,6 @@ def chunk_divide(data_json):
             # ===== 2. 附件分割处理逻辑 =====
             if is_atta and num > 0 and page_idx > front_cutoff_page:
                 page_idx_list = [str(page_idx)]
-                # ==== 修改：安全拼接内容 === =
                 content_ = caption + "\n" + content + "\n" + footnote
 
                 merged_contents = [content_]
@@ -315,19 +384,28 @@ def chunk_divide(data_json):
                     except Exception:
                         next_page_idx = 0
 
-                    # ==== 修改：使用 _safe_join_list 处理 === =
                     next_caption = _safe_join_list(next_item.get("caption", []))
                     next_footnote = _safe_join_list(next_item.get("footnote", []))
 
                     next_is_atta, next_num = is_attachment(next_content, next_caption, next_footnote)
 
-                    # ==== 修改：只要遇到新的附件（且编号不同），就停止合并 === =
+                    # 遇到新的附件，停止合并
                     if next_is_atta and next_num > 0 and next_num != num:
                         break
 
-                    # 另外，如果遇到主编号（如 "5.1"），也应该停止，防止附件吃掉后续正文
-                    if is_main_number(next_content):
+                    # 【核心修改】遇到真正的主编号标题，停止合并
+                    if is_main_number_with_level(next_content, next_item):
                         break
+
+                    # list类型合并进来
+                    next_type = next_item.get("type", "")
+                    if next_type == "list":
+                        next_content_ = next_caption + "\n" + next_content + "\n" + next_footnote
+                        merged_contents.append(next_content_)
+                        merged_items.append(next_item)
+                        page_idx_list.append(str(next_page_idx))
+                        i += 1
+                        continue
 
                     next_content_ = next_caption + "\n" + next_content + "\n" + next_footnote
                     merged_contents.append(next_content_)
@@ -363,19 +441,23 @@ def chunk_divide(data_json):
         print(traceback.format_exc())
         technical_protocol_data = []
 
-    # ====== parent_title_list 处理：去掉本级标题，并将其放到前面 ======
+    # ====== parent_title_list 处理 ======
     technical_protocol_data_new = []
     title_pattern = r'^(\d+(?:\.\d+)*)'
 
-    # 先把所有标题映射出来，方便快速查父标题
-    title_to_content = {}
-    for item in technical_protocol_data:
+    # 第一步：构建标题索引（记录每个编号的所有出现位置）
+    title_index = {}  # {编号: [(索引位置, 完整内容), ...]}
+    for idx, item in enumerate(technical_protocol_data):
         content = item.get("content", "")
         m = re.match(title_pattern, content.strip())
         if m:
-            title_to_content[m.group(1)] = content
+            title_num = m.group(1)
+            if title_num not in title_index:
+                title_index[title_num] = []
+            title_index[title_num].append((idx, content))
 
-    for item in technical_protocol_data:
+    # 第二步：为每个条目查找正确的父标题
+    for idx, item in enumerate(technical_protocol_data):
         content = item.get("content", "")
         m = re.match(title_pattern, content.strip())
         parent_title_list = []
@@ -384,13 +466,25 @@ def chunk_divide(data_json):
             current_title = m.group(1)
             parts = current_title.split('.')
 
-            # 从父级开始查（不包含自己）
+            # 从最近的父级向上查找
             for level_idx in range(len(parts) - 1, 0, -1):
                 parent_title = ".".join(parts[:level_idx])
-                if parent_title in title_to_content:
-                    parent_title_list.append(title_to_content[parent_title])
-                else:
-                    break
+
+                # 在 title_index 中查找父编号
+                if parent_title in title_index:
+                    # 关键修改：找到**当前条目之前**最接近的那个父标题
+                    candidates = title_index[parent_title]
+
+                    # 过滤出在当前条目之前的所有父标题候选
+                    valid_candidates = [(pos, txt) for pos, txt in candidates if pos < idx]
+
+                    if valid_candidates:
+                        # 选择距离当前条目最近的那个
+                        closest_parent = max(valid_candidates, key=lambda x: x[0])
+                        parent_title_list.append(closest_parent[1])
+                    else:
+                        # 如果没有找到之前的，说明结构有问题，跳出循环
+                        break
 
         ordered_item = {
             "id": item.get("id"),
