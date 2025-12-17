@@ -31,7 +31,7 @@ class OCRClient:
             pil_img: Image.Image,
             max_long_side: int = 2200,
             apply_filter: bool = True,
-            preserve_case: bool = False  # 新增参数
+            preserve_case: bool = False
     ) -> List[Tuple[str, float]]:
         """
         对单张图像进行OCR识别
@@ -42,6 +42,8 @@ class OCRClient:
             apply_filter: 是否应用过滤规则
             preserve_case: 是否保留大小写（用于编号识别）
 
+        Returns:
+            [(text, confidence), ...]
         """
         for retry in range(self.max_retries):
             try:
@@ -55,7 +57,7 @@ class OCRClient:
                         'image': img_base64,
                         'max_long_side': max_long_side,
                         'apply_filter': apply_filter,
-                        'preserve_case': preserve_case  # 传递参数
+                        'preserve_case': preserve_case
                     },
                     timeout=self.timeout
                 )
@@ -89,6 +91,80 @@ class OCRClient:
 
         # 所有重试失败，返回空列表
         logger.error("OCR识别失败，已达最大重试次数")
+        return []
+
+    # ========== 新增方法：返回坐标 ==========
+    def ocr_image_with_bbox(
+            self,
+            pil_img: Image.Image,
+            max_long_side: int = 2200,
+            apply_filter: bool = True,
+            preserve_case: bool = False
+    ) -> List[Tuple[str, float, Optional[List[int]]]]:
+        """
+        对单张图像进行OCR识别（返回坐标）
+
+        Args:
+            pil_img: PIL图像对象
+            max_long_side: 图像最大边长限制
+            apply_filter: 是否应用过滤规则
+            preserve_case: 是否保留大小写
+
+        Returns:
+            [(text, confidence, [x1, y1, x2, y2]), ...]
+            如果无坐标则bbox为None
+        """
+        for retry in range(self.max_retries):
+            try:
+                buffered = io.BytesIO()
+                pil_img.save(buffered, format="PNG")
+                img_base64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
+
+                response = requests.post(
+                    f"{self.service_url}/ocr",
+                    json={
+                        'image': img_base64,
+                        'max_long_side': max_long_side,
+                        'apply_filter': apply_filter,
+                        'preserve_case': preserve_case,
+                        'return_bbox': True  # ← 关键：请求返回坐标
+                    },
+                    timeout=self.timeout
+                )
+
+                if response.status_code == 200:
+                    result = response.json()
+                    if result.get('success'):
+                        # 转换为带坐标格式 [(text, confidence, bbox), ...]
+                        lines = []
+                        for item in result['data']:
+                            text = item['text']
+                            conf = item['confidence']
+                            bbox = item.get('bbox')  # [x1, y1, x2, y2] 或 None
+                            lines.append((text, conf, bbox))
+
+                        logger.debug(f"OCR成功: 识别到{len(lines)}行文本（含坐标）")
+                        return lines
+                    else:
+                        logger.error(f"OCR失败: {result.get('error')}")
+                else:
+                    logger.error(f"OCR服务响应错误: {response.status_code}")
+
+            except requests.exceptions.Timeout:
+                logger.warning(f"OCR请求超时，重试 {retry + 1}/{self.max_retries}")
+                if retry < self.max_retries - 1:
+                    import time
+                    time.sleep(1)
+
+            except Exception as e:
+                logger.error(f"OCR请求异常: {e}")
+                if retry < self.max_retries - 1:
+                    import time
+                    time.sleep(1)
+                else:
+                    raise
+
+        logger.error("OCR识别失败（含坐标），已达最大重试次数")
         return []
 
     def draw_detections(
