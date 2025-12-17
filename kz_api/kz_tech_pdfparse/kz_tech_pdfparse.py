@@ -128,7 +128,7 @@ def save_base64_image(encoded_str, output_path):
 def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int = 1000) -> bool:
     """
     基于物理位置判断是否为页眉页脚（兼容横向和纵向页面）
-    
+
     :param item: 当前待判断的内容块
     :param all_items: 所有内容块列表（用于推算页面高度）
     :param page_height: 页面高度（默认1000，会自动从bbox推算）
@@ -140,7 +140,7 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
 
     x1, y1, x2, y2 = bbox
     page_idx = item.get("page_idx", 0)
-    
+
     # ========== 动态推算当前页面的实际高度 ==========
     # 从同一页的所有元素中找到最大的 y 坐标值（近似于页面高度）
     page_max_y = 0
@@ -149,22 +149,21 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
             other_bbox = other_item.get("bbox", [])
             if len(other_bbox) == 4:
                 page_max_y = max(page_max_y, other_bbox[3])  # 取 y2 的最大值
-    
+
     # 如果没有找到有效的页面高度，使用默认值
     if page_max_y == 0:
         page_max_y = page_height
-    
+
     # ========== 使用相对比例判断（适配横向和纵向页面） ==========
     HEADER_RATIO = 0.115  # 页眉区域占页面高度的比例（前11.5%）
     FOOTER_RATIO = 0.91  # 页脚区域占页面高度的比例（后9%）
-    
+
     header_threshold = page_max_y * HEADER_RATIO
     footer_threshold = page_max_y * FOOTER_RATIO
-    
+
     is_in_header_area = y2 < header_threshold
     is_in_footer_area = y1 > footer_threshold
-    
-    
+
     # 只要在页眉或页脚区域,就判定为页眉页脚
     return is_in_header_area or is_in_footer_area
 
@@ -220,7 +219,6 @@ def clean_latex_to_text(text: str) -> str:
     """
     将误识别为 LaTeX 公式的文本还原为普通文本
     处理常见的数学符号：~、±、℃、°、希腊字母等
-
     :param text: 可能包含 LaTeX 命令的文本
     :return: 清理后的文本
     """
@@ -229,7 +227,8 @@ def clean_latex_to_text(text: str) -> str:
 
     # ========== 第一步：检测是否为数学片段 ==========
     has_math_delimiters = '$' in text
-    has_latex_commands = bool(re.search(r'\\(sim|pm|circ|mathrm|degree|times|cdot|left|right|theta|text|min|max)', text))
+    has_latex_commands = bool(
+        re.search(r'\\(sim|pm|circ|mathrm|degree|times|cdot|left|right|theta|text|min|max)', text))
 
     if not (has_math_delimiters or has_latex_commands):
         return text  # 不是数学片段，直接返回
@@ -267,7 +266,7 @@ def clean_latex_to_text(text: str) -> str:
         r'\Delta': 'Δ',
         r'\Omega': 'Ω',
     }
-    
+
     for latex_symbol, unicode_char in greek_letters.items():
         cleaned = cleaned.replace(latex_symbol, unicode_char)
 
@@ -295,19 +294,19 @@ def clean_latex_to_text(text: str) -> str:
         r'\\geq': '≥',
         r'\\approx': '≈',
         r'\\neq': '≠',
-        
+
         # 数学运算符
         r'\\min': 'min',
         r'\\max': 'max',
         r'\\sum': 'Σ',
         r'\\prod': 'Π',
         r'\\int': '∫',
-        
+
         # 文本命令
         r'\\mathrm\{([^}]+)\}': r'\1',
         r'\\text\{([^}]+)\}': r'\1',
         r'\\mathbf\{([^}]+)\}': r'\1',
-        
+
         # 空格命令
         r'\\,': ' ',
         r'\\;': ' ',
@@ -440,11 +439,11 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                 table_body = item.get("table_body", "")
                 # 添加HTML解码，还原转义字符
                 table_body = html.unescape(table_body)
-                
+
                 # ========== 可选：将 caption 和 footnote 合并到 content 中 ==========
                 caption_text = "\n".join(item.get("table_caption", []))
                 footnote_text = "\n".join(item.get("table_footnote", []))
-                
+
                 # 组合完整的表格内容
                 full_content = []
                 if caption_text:
@@ -452,7 +451,7 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                 full_content.append(table_body)
                 if footnote_text:
                     full_content.append(f"{footnote_text}")
-                
+
                 content_item["content"] = "\n\n".join(full_content)
                 # ========== 可选结束 ==========
 
@@ -481,24 +480,27 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
 
             # ========== 文本处理 ==========
             elif t == "text":
-                raw_text = item.get("text", "")
-
-                if isinstance(raw_text, list):
-                    raw_text = "\n".join(str(t_) for t_ in raw_text if t_)
-
-                raw_text = str(raw_text).strip()
-
-                # 过滤页眉页脚文本
-                if raw_text in header_footer_texts:
+                text_content = item.get("text", "")
+                
+                # 清理 LaTeX 公式
+                text_content = clean_latex_to_text(text_content)
+                
+                # 过滤页眉页脚
+                if text_content.strip() in header_footer_texts:
                     continue
-
-                # 清理 LaTeX 公式（如果文本中包含公式）
-                raw_text = clean_latex_to_text(raw_text)
-
-                content_item["content"] = raw_text
-
-                if "text_level" in item:
-                    content_item["level"] = str(item["text_level"])
+                
+                content_modify_end.append({
+                    "id": str(len(content_modify_end)),
+                    "page_idx": str(page_idx),
+                    "type": "text",
+                    "level": str(item.get("text_level", "")),  # 可能已有，确认一下
+                    "text_level": item.get("text_level"),  # 【关键】新增：保留原始 text_level 字段
+                    "content": text_content,
+                    "caption": [],
+                    "footnote": [],
+                    "img_dmc_id": None,
+                    "table_dmc_id": None,
+                })
 
             # ========== 列表处理（拆分成独立的文本块） ==========
             elif t == "list":
@@ -513,6 +515,7 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                     ]
 
                     # 检测列表项是否包含编号格式（如 4.6.1.1、1.2.3等）
+                    # 正则 ^(\d+(\.\d+)+) 确保只匹配至少包含一个点的编号（即多级编号），排除 "1 文本" 这种单级编号
                     has_numbered_items = any(
                         re.match(r"^(\d+(\.\d+)+)", item_text.strip())
                         for item_text in filtered_items
@@ -520,6 +523,10 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
 
                     if has_numbered_items:
                         # 如果列表项包含编号，拆分成独立的 text 类型块
+                        # 【修改】改为聚合模式：只有遇到新的多级编号才分段，普通项（如 "1 文本"）合并到上一段
+                        current_chunk_text = []
+                        current_level = ""
+
                         for list_item_text in filtered_items:
                             list_item_text = list_item_text.strip()
                             if not list_item_text:
@@ -529,20 +536,47 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                             list_item_text = clean_latex_to_text(list_item_text)
 
                             # 提取编号层级（如 4.6.1.1 → 层级为4）
+                            # 仅当匹配到多级编号时，才视为新段落的开始
                             num_match = re.match(r"^(\d+(\.\d+)+)", list_item_text)
-                            level = str(len(num_match.group(1).split('.'))) if num_match else ""
+                            
+                            if num_match:
+                                # 如果有缓存内容，先保存上一段
+                                if current_chunk_text:
+                                    content_modify_end.append({
+                                        "id": str(len(content_modify_end)),
+                                        "page_idx": str(page_idx),
+                                        "type": "text",  # 改为 text 类型
+                                        "level": current_level,
+                                        "content": "\n".join(current_chunk_text),
+                                        "caption": [],
+                                        "footnote": [],
+                                        "img_dmc_id": None,
+                                        "table_dmc_id": None,
+                                    })
+                                    current_chunk_text = []
+                                
+                                # 开始新的一段
+                                current_chunk_text.append(list_item_text)
+                                current_level = str(len(num_match.group(1).split('.')))
+                            else:
+                                # 不是多级编号（例如 "1 文本" 或纯文本），合并到当前段落
+                                current_chunk_text.append(list_item_text)
+                                # 如果 current_level 为空，说明开头就是非多级编号，保持为空即可
 
+                        # 保存最后一段
+                        if current_chunk_text:
                             content_modify_end.append({
                                 "id": str(len(content_modify_end)),
                                 "page_idx": str(page_idx),
-                                "type": "text",  # 改为 text 类型
-                                "level": level,
-                                "content": list_item_text,
+                                "type": "text",
+                                "level": current_level,
+                                "content": "\n".join(current_chunk_text),
                                 "caption": [],
                                 "footnote": [],
                                 "img_dmc_id": None,
                                 "table_dmc_id": None,
                             })
+                        
                         continue  # 跳过后续的 content_modify_end.append
                     else:
                         # 如果列表项不包含编号，按原逻辑合并
