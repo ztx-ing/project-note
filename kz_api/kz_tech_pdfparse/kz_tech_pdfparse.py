@@ -127,7 +127,7 @@ def save_base64_image(encoded_str, output_path):
 
 def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int = 1000) -> bool:
     """
-    基于物理位置判断是否为页眉页脚（兼容横向和纵向页面）
+    基于物理位置判断是否为页眉页脚（兼容横向和纵向页面）看情况关闭：会影响靠近页眉页脚的文本
 
     :param item: 当前待判断的内容块
     :param all_items: 所有内容块列表（用于推算页面高度）
@@ -155,7 +155,7 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
         page_max_y = page_height
 
     # ========== 使用相对比例判断（适配横向和纵向页面） ==========
-    HEADER_RATIO = 0.115  # 页眉区域占页面高度的比例（前11.5%）
+    HEADER_RATIO = 0.105  # 页眉区域占页面高度的比例（前11.5%）
     FOOTER_RATIO = 0.91  # 页脚区域占页面高度的比例（后9%）
 
     header_threshold = page_max_y * HEADER_RATIO
@@ -195,24 +195,6 @@ def extract_text_from_item(item: dict) -> str:
         return str(list_items)
 
     return ""
-
-
-def text_similarity(text1: str, text2: str) -> float:
-    """
-    计算两段文本的相似度（简单版本：基于字符集合的Jaccard相似度）
-    """
-    if not text1 or not text2:
-        return 0.0
-
-    # 转换为字符集合
-    set1 = set(text1.strip())
-    set2 = set(text2.strip())
-
-    # Jaccard相似度
-    intersection = len(set1 & set2)
-    union = len(set1 | set2)
-
-    return intersection / union if union > 0 else 0.0
 
 
 def clean_latex_to_text(text: str) -> str:
@@ -440,7 +422,7 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                 # 添加HTML解码，还原转义字符
                 table_body = html.unescape(table_body)
 
-                # ========== 可选：将 caption 和 footnote 合并到 content 中 ==========
+                # ========== 将 caption 和 footnote 合并到 content 中 ==========
                 caption_text = "\n".join(item.get("table_caption", []))
                 footnote_text = "\n".join(item.get("table_footnote", []))
 
@@ -453,7 +435,6 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                     full_content.append(f"{footnote_text}")
 
                 content_item["content"] = "\n\n".join(full_content)
-                # ========== 可选结束 ==========
 
                 img_path = item.get("img_path")
                 if img_path:
@@ -493,8 +474,8 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                     "id": str(len(content_modify_end)),
                     "page_idx": str(page_idx),
                     "type": "text",
-                    "level": str(item.get("text_level", "")),  # 可能已有，确认一下
-                    "text_level": item.get("text_level"),  # 【关键】新增：保留原始 text_level 字段
+                    # "level": str(item.get("text_level", "")),  # 可能已有，确认一下
+                    "text_level": item.get("text_level"),  
                     "content": text_content,
                     "caption": [],
                     "footnote": [],
@@ -515,15 +496,28 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                     ]
 
                     # 检测列表项是否包含编号格式（如 4.6.1.1、1.2.3等）
-                    # 正则 ^(\d+(\.\d+)+) 确保只匹配至少包含一个点的编号（即多级编号），排除 "1 文本" 这种单级编号
+                    # 正则 ^(\d+(\.\d+)+) 确保只匹配至少包含一个点的编号（即多级编号），加上 "1 文本" 这种单级编号
+                    def is_title_format(text):
+                        text = text.strip()
+                        # 多级编号（如 1.2、10.1.2）
+                        if re.match(r"^(\d+(?:\.\d+)+)", text):
+                            return True
+                        # 单级编号 + 空格 + 文本（如 "10 标准"）
+                        if re.match(r"^(\d+)\s+[\u4e00-\u9fa5a-zA-Z]", text):
+                            return True
+                        # # 单级编号 + 直接跟中文（如 "10标准"） 看后续文档结构选择开放
+                        # if re.match(r"^(\d+)[\u4e00-\u9fa5]", text):
+                        #     return True
+                        return False
+                    
                     has_numbered_items = any(
-                        re.match(r"^(\d+(\.\d+)+)", item_text.strip())
+                        is_title_format(item_text)
                         for item_text in filtered_items
                     )
 
                     if has_numbered_items:
                         # 如果列表项包含编号，拆分成独立的 text 类型块
-                        # 【修改】改为聚合模式：只有遇到新的多级编号才分段，普通项（如 "1 文本"）合并到上一段
+                        # 改为聚合模式：只有遇到新的多级编号才分段，普通项（如 "1 文本"）合并到上一段
                         current_chunk_text = []
                         current_level = ""
 
@@ -537,16 +531,17 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
 
                             # 提取编号层级（如 4.6.1.1 → 层级为4）
                             # 仅当匹配到多级编号时，才视为新段落的开始
-                            num_match = re.match(r"^(\d+(\.\d+)+)", list_item_text)
+                            multi_level_match = re.match(r"^(\d+(?:\.\d+)+)", list_item_text)
+                            single_level_match = re.match(r"^(\d+)(?:\s+|(?=[\u4e00-\u9fa5]))", list_item_text)
                             
-                            if num_match:
-                                # 如果有缓存内容，先保存上一段
+                            if multi_level_match:
+                                # 多级编号（如 10.1、4.6.1.1）：作为新段落
                                 if current_chunk_text:
                                     content_modify_end.append({
                                         "id": str(len(content_modify_end)),
                                         "page_idx": str(page_idx),
-                                        "type": "text",  # 改为 text 类型
-                                        "level": current_level,
+                                        "type": "text",
+                                        "text_level": current_level if current_level else None,
                                         "content": "\n".join(current_chunk_text),
                                         "caption": [],
                                         "footnote": [],
@@ -557,11 +552,44 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                                 
                                 # 开始新的一段
                                 current_chunk_text.append(list_item_text)
-                                current_level = str(len(num_match.group(1).split('.')))
+                                current_level = str(len(multi_level_match.group(1).split('.')))
+                            elif single_level_match:
+                                # 单级编号（如 "10 标准" 或 "10标准"）：作为新段落
+                                # 检查编号后面是否有实际内容
+                                num_end = single_level_match.end()
+                                remaining = list_item_text[num_end:].strip() if num_end < len(list_item_text) else ""
+                                
+                                # 如果编号后面直接跟中文，remaining 可能为空，需要特殊处理
+                                if not remaining:
+                                    # 检查是否是 "10中文" 格式
+                                    full_match = re.match(r"^(\d+)([\u4e00-\u9fa5].*)$", list_item_text)
+                                    if full_match:
+                                        remaining = full_match.group(2)
+                                
+                                if remaining:
+                                    # 有实际内容，作为标题处理
+                                    if current_chunk_text:
+                                        content_modify_end.append({
+                                            "id": str(len(content_modify_end)),
+                                            "page_idx": str(page_idx),
+                                            "type": "text",
+                                            "text_level": current_level if current_level else None,
+                                            "content": "\n".join(current_chunk_text),
+                                            "caption": [],
+                                            "footnote": [],
+                                            "img_dmc_id": None,
+                                            "table_dmc_id": None,
+                                        })
+                                        current_chunk_text = []
+                                    
+                                    current_chunk_text.append(list_item_text)
+                                    current_level = "1"  # 单级编号，层级为1
+                                else:
+                                    # 只有编号没有内容，合并到当前段落
+                                    current_chunk_text.append(list_item_text)
                             else:
-                                # 不是多级编号（例如 "1 文本" 或纯文本），合并到当前段落
+                                # 不是编号格式（纯文本），合并到当前段落
                                 current_chunk_text.append(list_item_text)
-                                # 如果 current_level 为空，说明开头就是非多级编号，保持为空即可
 
                         # 保存最后一段
                         if current_chunk_text:
@@ -650,21 +678,21 @@ def delete_pdf_files(pdf_path: str) -> None:
         print(f"删除文件 {pdf_path} 时出错: {str(e)}")
 
 
-# def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
-#     """
-#     保存 MinerU 返回的完整 JSON 结果
-#     :param result: upload_pdf_file 返回的完整结果
-#     :param output_file: 输出文件路径
-#     """
-#     try:
-#         with open(output_file, "w", encoding="utf-8") as f:
-#             json.dump(result, f, ensure_ascii=False, indent=2)
-#
-#         print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
-#         return output_file
-#     except Exception as e:
-#         print(f"保存完整 JSON 失败: {e}")
-#         return None
+def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
+    """
+    保存 MinerU 返回的完整 JSON 结果
+    :param result: upload_pdf_file 返回的完整结果
+    :param output_file: 输出文件路径
+    """
+    try:
+        with open(output_file, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+
+        print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
+        return output_file
+    except Exception as e:
+        print(f"保存完整 JSON 失败: {e}")
+        return None
 
 
 def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | None = None):
@@ -679,8 +707,8 @@ def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | Non
     file_name = path_obj.stem
 
     # 调试解析使用   保存完整的 MinerU 返回结果
-    # complete_json_file = f"mineru_complete_{file_name}.json"
-    # save_mineru_complete_json(result, complete_json_file)
+    complete_json_file = f"mineru_complete_{file_name}.json"
+    save_mineru_complete_json(result, complete_json_file)
 
     # 解析处理结果
     content_list = result["results"][file_name]["content_list"]
