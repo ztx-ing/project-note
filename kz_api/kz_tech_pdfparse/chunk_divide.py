@@ -17,12 +17,16 @@ def is_attachment(content, caption, footnote):
 
 def is_main_number_with_level(content, item):
     """
-    增强版的标题判断：根据编号类型和 text_level 综合判定
+    根据编号类型和 text_level 综合判定
     
     判定规则：
     1. 多级编号（如 5.2.2.1）：直接判定为标题，不依赖 text_level
-    2. 单级编号 + 点 + 空格（如 1. ）：必须有 text_level 才判定为标题
+    2. 单级编号（如 1 / 11）：必须有 text_level 才判定为标题
     3. 其他情况：判定为正文
+    
+    支持的格式：
+    - 1 文本 | 1. 文本 | 1.2 文本 | 1.2. 文本（编号后有空格）
+    - 1文本 | 11文本 | 1.2文本 | 11.1.2文本（编号后直接跟中文字符，无空格）
     
     :param content: 内容文本
     :param item: 完整的 item 字典
@@ -31,21 +35,29 @@ def is_main_number_with_level(content, item):
     if not isinstance(content, (str, bytes)):
         return None
     
-    # 【关键修改】修改正则表达式，支持以下格式：
-    # 1 文本 | 1. 文本 | 1.2 文本 | 1.2. 文本
-    # 捕获组说明：
-    # - group(1): 完整编号（如 "1" 或 "1.2.3"）
-    # - group(3): 编号后的分隔符（点或空格，可选）
-    num_match = re.match(r"^(\d+(\.\d+)*)\.?\s+", content)
+
+    num_match = re.match(r"^(\d+(?:\.\d+)*)\.?(?:\s+|(?=[\u4e00-\u9fa5]))", content)
     if not num_match:
         return None
     
     # 获取编号部分
-    number_part = num_match.group(1)  # 如 "1" 或 "5.2.2.1"
+    number_part = num_match.group(1)  # 如 "1", "11", "5.2.2.1", "11.1.2"
     
-    # 第二步：区分多级编号和单级编号
-    # 多级编号：包含至少一个点（如 "1.1", "5.2.2.1"）
-    # 单级编号：不包含点（如 "1", "2"）
+    # 确保编号后面还有内容（不能只有编号）
+    match_end = num_match.end()
+    remaining_content = content[match_end:].strip() if match_end < len(content) else ""
+    
+    # 如果是中文直接跟在编号后面的情况，remaining_content 可能为空
+    # 需要检查编号后面是否直接跟着中文
+    if not remaining_content:
+        # 检查是否是 "11中文" 或 "1.2中文" 这种情况
+        full_match = re.match(r"^(\d+(?:\.\d+)*)\.?([\u4e00-\u9fa5].*)$", content)
+        if not full_match:
+            return None
+    
+    # 第二步：区分多级编号和单级编号 加入单级编号的逻辑
+    # 多级编号：包含至少一个点（如 "1.1", "5.2.2.1", "11.1.2"）
+    # 单级编号：不包含点（如 "1", "2", "11"）
     is_multilevel = '.' in number_part
     
     # 第三步：根据编号类型判定
@@ -64,11 +76,13 @@ def is_main_number_with_level(content, item):
 def is_main_number(content):
     """
     保留原有的简单正则匹配（用于前置页检测）
+    支持编号后有空格或直接跟中文的情况
     """
     if not isinstance(content, (str, bytes)):
         return None
-    # 匹配如 "2", "2.1", "4.5", "4.5.4" 开头（后面可以是空格或字符）
-    return re.match(r"^(\d+(\.\d+)*)([\s.])", content)
+    # 匹配如 "2", "11", "2.1", "11.1.2" 开头
+    # 后面可以是空格、点号，或直接跟中文字符
+    return re.match(r"^(\d+(?:\.\d+)*)([\s.]|(?=[\u4e00-\u9fa5]))", content)
 
 
 def get_number(content):
@@ -96,7 +110,7 @@ def get_title_number(content):
 
 
 def _safe_join_list(data):
-    """安全地将列表或字符串转换为字符串"""
+    """安全地将列表转换为字符串"""
     if isinstance(data, list):
         return " ".join(str(x) for x in data if x)
     return str(data) if data else ""
@@ -110,11 +124,10 @@ def _detect_front_cutoff_page(data):
        - 是否包含编号标题（1 / 1.1 / 4.5.3 等）
        - 是否为某个附件的起始页（附件1 / 附录2 等）
        - 是否包含"第x章"这种章节标题
-       - 【新增】是否包含真正的标题（有 text_level 的单级编号）
+       - 是否包含真正的标题（有 text_level 的单级编号）
     2. 如果有目录页：
          → 截止到最后一个目录页（但不能包含正文标题页）
     3. 否则，如果有"正文候选页"（编号标题 / 附件 / 第x章）：
-
          → 截止到第一个正文候选页的前一页
     4. 再否则：
          → 整本书都当前置页
@@ -293,7 +306,6 @@ def chunk_divide(data_json):
                 continue
 
             # ===== 1. 主编号合并逻辑（如 "2", "4.5" 等） =====
-            # 【核心修改】使用增强版的标题判断
             num_match = is_main_number_with_level(content, item)
             if num_match and page_idx > front_cutoff_page and not (is_atta and num > 0):
                 page_idx_list = [str(page_idx)]
@@ -316,8 +328,7 @@ def chunk_divide(data_json):
 
                     # 检查下一个块的类型
                     next_type = next_item.get("type", "")
-                    
-                    # 【核心修改】使用增强版的标题判断
+
                     next_num_match = is_main_number_with_level(next_content, next_item)
                     next_number = get_number(next_content) if next_num_match else None
                     next_is_atta, next_num = is_attachment(next_content, next_caption, next_footnote)
@@ -393,7 +404,7 @@ def chunk_divide(data_json):
                     if next_is_atta and next_num > 0 and next_num != num:
                         break
 
-                    # 【核心修改】遇到真正的主编号标题，停止合并
+                    # 遇到真正的主编号标题，停止合并
                     if is_main_number_with_level(next_content, next_item):
                         break
 
