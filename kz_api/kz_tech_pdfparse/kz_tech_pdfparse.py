@@ -127,7 +127,7 @@ def save_base64_image(encoded_str, output_path):
 
 def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int = 1000) -> bool:
     """
-    基于物理位置判断是否为页眉页脚（兼容横向和纵向页面）看情况关闭：会影响靠近页眉页脚的文本
+    基于物理位置和类型判断是否为页眉页脚
 
     :param item: 当前待判断的内容块
     :param all_items: 所有内容块列表（用于推算页面高度）
@@ -140,23 +140,29 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
 
     x1, y1, x2, y2 = bbox
     page_idx = item.get("page_idx", 0)
+    item_type = item.get("type", "")
 
-    # ========== 动态推算当前页面的实际高度 ==========
-    # 从同一页的所有元素中找到最大的 y 坐标值（近似于页面高度）
+
     page_max_y = 0
     for other_item in all_items:
         if other_item.get("page_idx") == page_idx:
             other_bbox = other_item.get("bbox", [])
             if len(other_bbox) == 4:
-                page_max_y = max(page_max_y, other_bbox[3])  # 取 y2 的最大值
+                page_max_y = max(page_max_y, other_bbox[3])
 
-    # 如果没有找到有效的页面高度，使用默认值
     if page_max_y == 0:
         page_max_y = page_height
 
-    # ========== 使用相对比例判断（适配横向和纵向页面） ==========
-    HEADER_RATIO = 0.105  # 页眉区域占页面高度的比例（前11.5%）
-    FOOTER_RATIO = 0.91  # 页脚区域占页面高度的比例（后9%）
+    if item_type == "table":
+        HEADER_RATIO = 0.15
+        FOOTER_RATIO = 0.88
+    elif item_type == "text":
+        HEADER_RATIO = 0.05
+        FOOTER_RATIO = 0.95
+    else:
+        # 其他类型
+        HEADER_RATIO = 0.08
+        FOOTER_RATIO = 0.92
 
     header_threshold = page_max_y * HEADER_RATIO
     footer_threshold = page_max_y * FOOTER_RATIO
@@ -164,8 +170,49 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
     is_in_header_area = y2 < header_threshold
     is_in_footer_area = y1 > footer_threshold
 
-    # 只要在页眉或页脚区域,就判定为页眉页脚
-    return is_in_header_area or is_in_footer_area
+
+    if not (is_in_header_area or is_in_footer_area):
+        return False
+
+  
+    if item_type == "table":
+        # 提取表格内容
+        table_body = item.get("table_body", "")
+        table_text = re.sub(r'<[^>]+>', ' ', table_body).strip()
+
+        # 内容较长的表格可能是正文表格，不删除
+        if len(table_text) > 200:
+            logger.info(f"保护长内容表格（{len(table_text)}字符），不判定为页眉页脚")
+            return False
+
+        # 表格标题包含编号格式，可能是正文表格
+        table_caption = item.get("table_caption", [])
+        caption_text = " ".join(table_caption) if isinstance(table_caption, list) else str(table_caption)
+        if re.match(r'^\s*\d+(\.\d+)*\s+', caption_text):
+            logger.info(f"保护带编号标题的表格: {caption_text[:50]}")
+            return False
+
+        # 表格包含多行数据（超过3行），可能是正文表格
+        row_count = table_body.count('<tr')
+        if row_count > 3:
+            logger.info(f"保护多行表格（{row_count}行），不判定为页眉页脚")
+            return False
+
+
+    elif item_type == "text":
+        text_content = item.get("text", "")
+        if isinstance(text_content, list):
+            text_content = " ".join(str(x) for x in text_content)
+
+        if re.match(r'^\s*\d+(\.\d+)*\s+\S', text_content):
+            logger.info(f"保护编号标题: {text_content[:50]}")
+            return False
+
+        if re.search(r'第[一二三四五六七八九十百0-9]+章', text_content):
+            logger.info(f"保护章节标题: {text_content[:50]}")
+            return False
+
+    return True
 
 
 def extract_text_from_item(item: dict) -> str:
@@ -678,21 +725,21 @@ def delete_pdf_files(pdf_path: str) -> None:
         print(f"删除文件 {pdf_path} 时出错: {str(e)}")
 
 
-def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
-    """
-    保存 MinerU 返回的完整 JSON 结果
-    :param result: upload_pdf_file 返回的完整结果
-    :param output_file: 输出文件路径
-    """
-    try:
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(result, f, ensure_ascii=False, indent=2)
-
-        print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
-        return output_file
-    except Exception as e:
-        print(f"保存完整 JSON 失败: {e}")
-        return None
+# def save_mineru_complete_json(result: dict, output_file: str = "mineru_complete_result.json"):
+#     """
+#     保存 MinerU 返回的完整 JSON 结果
+#     :param result: upload_pdf_file 返回的完整结果
+#     :param output_file: 输出文件路径
+#     """
+#     try:
+#         with open(output_file, "w", encoding="utf-8") as f:
+#             json.dump(result, f, ensure_ascii=False, indent=2)
+#
+#         print(f"完整 JSON 已保存到: {os.path.abspath(output_file)}")
+#         return output_file
+#     except Exception as e:
+#         print(f"保存完整 JSON 失败: {e}")
+#         return None
 
 
 def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | None = None):
@@ -706,9 +753,9 @@ def process_pdf(pdf_path: str, bucket: str, output_dir: str, tenantId: str | Non
     path_obj = Path(pdf_path)
     file_name = path_obj.stem
 
-    # 调试解析使用   保存完整的 MinerU 返回结果
-    complete_json_file = f"mineru_complete_{file_name}.json"
-    save_mineru_complete_json(result, complete_json_file)
+    # # 调试解析使用   保存完整的 MinerU 返回结果
+    # complete_json_file = f"mineru_complete_{file_name}.json"
+    # save_mineru_complete_json(result, complete_json_file)
 
     # 解析处理结果
     content_list = result["results"][file_name]["content_list"]
