@@ -18,7 +18,7 @@ from rapidfuzz import fuzz
 # 从项目导入所需的模块和配置
 from web.service.tools.ocr_client import OCRClient
 from web.util.font_util import FontLoader
-from web.util.image_util import draw_detections
+# from web.util.image_util import draw_detections
 from config import dmc_username, dmc_pwdhash, dmc_url, yolo_url, kz_file_limit_size, kz_heartbeat_interval
 # from web.util.dmc_util import DmcUtil
 from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
@@ -121,14 +121,25 @@ CONFIG = {
         "max_retries": int(os.environ.get('OCR_MAX_RETRIES', '3')),
     },
 
-    # ========== LLM分段配置 ==========
-    "llm_segmentation": {
-        "enabled": True,  # 总开关
-        "use_coordinates": True,  # 是否使用坐标信息
-        "fallback_to_rules": True,  # LLM失败时回退到正则规则
-        "base_url": os.environ.get("llm_base_url", "http://localhost:8088/v1"),
-        "model": os.environ.get("llm_model", "Qwen/Qwen3-8B-AWQ"),
-        "temperature": 0.1,
+    # ========== 文本分段配置 ==========
+    "text_segmentation": {
+        "method": "rules",  # 可选: "rules" | "llm" | "disabled"
+
+        # 规则分段配置
+        "rules": {
+            "enabled": True,
+            "exclude_sub_levels": True,  # 排除子级编号（如1.1、2.1）
+        },
+
+        # LLM分段配置
+        "llm": {
+            "enabled": False,  # 暂时禁用
+            "use_coordinates": True,
+            "fallback_to_rules": True,  # LLM失败时回退到规则
+            "base_url": os.environ.get("LLM_BASE_URL", "http://localhost:8088/v1"),
+            "model": os.environ.get("LLM_MODEL", "Qwen/Qwen3-8B-AWQ"),
+            "temperature": 0,
+        }
     },
 
 }
@@ -262,11 +273,15 @@ class KZSectionToolingService:
         logger.info(f"OCR客户端初始化，服务地址: {self.ocr_client.service_url}")
         self._check_ocr_service_health()
 
-        # ========== 初始化LLM分段器 ==========
-        llm_config = self.config.get("llm_segmentation", {})
-        self.llm_enabled = llm_config.get("enabled", False)
+        # ========== 修改：文本分段初始化 ==========
+        seg_config = self.config.get("text_segmentation", {})
+        self.segmentation_method = seg_config.get("method", "rules")
 
-        if self.llm_enabled:
+        logger.info(f"文本分段方法: {self.segmentation_method}")
+
+        # 只在需要时初始化LLM
+        llm_config = seg_config.get("llm", {})
+        if self.segmentation_method == "llm" or llm_config.get("enabled", False):
             try:
                 from web.service.tools.llm_segmenter import LLMSegmenter
                 self.llm_segmenter = LLMSegmenter(
@@ -275,12 +290,14 @@ class KZSectionToolingService:
                 )
                 logger.info("✓ LLM分段器已初始化")
             except Exception as e:
-                logger.error(f"✗ LLM分段器初始化失败，将使用规则方法: {e}")
+                logger.error(f"✗ LLM分段器初始化失败: {e}")
                 self.llm_segmenter = None
-                self.llm_enabled = False
+                if self.segmentation_method == "llm":
+                    logger.warning("→ LLM不可用，回退到规则分段")
+                    self.segmentation_method = "rules"
         else:
             self.llm_segmenter = None
-            logger.info("LLM分段功能未启用（使用规则方法）")
+            logger.info("LLM分段功能已禁用")
 
     def _check_ocr_service_health(self):
         try:
@@ -304,6 +321,35 @@ class KZSectionToolingService:
             res.append(chr(code))
         s = "".join(res).strip().upper()
         return " ".join(s.split())
+
+    @staticmethod
+    def _clean_ocr_text(text):
+        """清洗OCR文本：只修复行首的序号格式，绝不误伤正文"""
+        if not text: return ""
+
+        # 1. 【安全优化】只修复行首的数字序号
+        # 解释：
+        # ^(\d+)   : 匹配行首的一串数字，并捕获为组1
+        # [。．、] : 匹配错误的标点（句号、全角点、顿号）
+        # \s*      : 匹配可能存在的空格
+        # r'\1.'   : 替换为“原数字 + 半角点”
+        text = re.sub(r'^(\d+)[。．、]\s*', r'\1.', text)
+
+        # 2. 修复 "11" 误识为 "II" 或 "Ⅱ" (已有 startswith 保护，很安全)
+        if text.startswith("II.") or text.startswith("Ⅱ.") or text.startswith("II。") or text.startswith("Ⅱ。"):
+            # 只替换前两个字符
+            text = "11" + text[2:]
+            # 再次确保标点是半角点
+            text = text.replace("。", ".").replace("．", ".")
+
+        # 3. 修复罗马数字 I -> 1 (已有 startswith 保护)
+        if text.startswith("I.") or text.startswith("Ⅰ."):
+            text = "1" + text[1:]  # 只替换第一个字符
+            text = text.replace("。", ".").replace("．", ".")
+
+        return text
+
+
 
     def _call_ocr_service(self, pil_img: Image.Image, preserve_case: bool = False,
                           return_bbox: bool = False):
@@ -662,7 +708,7 @@ class KZSectionToolingService:
         return expanded_blocks
 
     def _split_text_block_by_numbering(self, block):
-        """按编号模式拆分文本块 - 支持LLM和规则双模式"""
+        """按编号模式拆分文本块 - 配置化分段"""
 
         if 'cropped_image' not in block:
             logger.debug("文本块缺少cropped_image，跳过分段")
@@ -671,167 +717,290 @@ class KZSectionToolingService:
             return [block]
 
         try:
-            # ========== 1. 获取OCR结果 ==========
-            llm_config = self.config.get("llm_segmentation", {})
-            use_coords = self.llm_enabled and llm_config.get("use_coordinates", True)
-
-            # 根据配置决定是否获取坐标
-            ocr_result = self._call_ocr_service(
-                block['cropped_image'],
-                preserve_case=True,  # LLM需要自然文本
-                return_bbox=use_coords
-            )
-
-            if not ocr_result:
-                logger.warning("OCR返回空结果，无法分段")
-                block['ocr_text'] = ''
-                block['is_split'] = False
-                return [block]
-
             logger.info(f"========== 文本块分段开始 ==========")
-            logger.info(f"OCR返回: {len(ocr_result)}行，使用坐标={use_coords}")
+            logger.info(f"分段方法: {self.segmentation_method}")
 
-            # ========== 2. 尝试LLM分段 ==========
-            if self.llm_enabled and self.llm_segmenter:
-                try:
-                    logger.info("→ 使用LLM进行语义分段...")
-
-                    segmented_text = self.llm_segmenter.split_with_coords(ocr_result)
-
-                    # 解析分段结果
-                    segments = [s.strip() for s in segmented_text.split('\n\n') if s.strip()]
-
-                    logger.info(f"✓ LLM分段完成: {len(ocr_result)}行 → {len(segments)}段")
-
-                    if len(segments) == 0:
-                        raise ValueError("LLM返回空结果")
-
-                    if len(segments) > 20:
-                        logger.warning(f"⚠️ LLM分段数过多({len(segments)})，可能异常")
-
-                    # 构建分段块
-                    if len(segments) == 1:
-                        block['ocr_text'] = segments[0]
-                        block['is_split'] = False
-                        block['segmentation_method'] = 'llm'
-                        logger.info("→ LLM判断无需分段")
-                        return [block]
-                    else:
-                        split_blocks = []
-                        for seg_idx, seg_text in enumerate(segments, 1):
-                            new_block = block.copy()
-                            new_block.update({
-                                'ocr_text': seg_text,
-                                'segment_index': seg_idx,
-                                'is_split': True,
-                                'total_segments': len(segments),
-                                'original_bbox': block['bbox'],
-                                'segmentation_method': 'llm'
-                            })
-                            split_blocks.append(new_block)
-
-                        logger.info(f"✓ LLM分段成功: {len(split_blocks)}个段落")
-                        return split_blocks
-
-                except Exception as e:
-                    logger.error(f"✗ LLM分段失败: {e}", exc_info=True)
-
-                    if not llm_config.get("fallback_to_rules", True):
-                        logger.warning("→ 禁用回退，返回原文")
-                        full_text = '\n'.join([item[0] for item in ocr_result])
-                        block['ocr_text'] = full_text
-                        block['is_split'] = False
-                        return [block]
-
-                    logger.info("→ 回退到规则分段方法...")
-
-            # ========== 3. 规则分段（原逻辑/回退方案） ==========
-            logger.info("→ 使用正则规则进行分段...")
-
-            # 提取纯文本（兼容有/无坐标）
-            if ocr_result and len(ocr_result[0]) >= 3:
-                text_lines = [(item[0], item[1]) for item in ocr_result]
-            else:
-                text_lines = ocr_result
-
-            # 定义编号模式
-            numbering_patterns = [
-                # ===== 顶级数字编号（不匹配1.1、3.3这种子级） =====
-                r'^\d+\.(?!\d)',  # 匹配 "1." 但不匹配 "1.1"（负向前瞻）
-                r'^\d+。(?!\d)',  # 匹配 "1。" 但不匹配 "1。1"
-                r'^\d+、',  # 1、2、3、
-
-                # ===== 中文编号 =====
-                r'^[一二三四五六七八九十]+[、\.]',  # 一、二、
-                r'^第[一二三四五六七八九十\d]+[条章节]',  # 第一条、第二章
-
-                # ===== 特殊格式 =====
-                r'^V\d+[、\.]',  # V4、V5.
-                r'^[①②③④⑤⑥⑦⑧⑨⑩]',  # 带圈数字
-
-                # ===== 字母编号（顶级） =====
-                r'^[A-Z]\.(?!\d)',  # A. B. C.（但不匹配A.1）
-                r'^[A-Z][、]',  # A、B、C、
-
-                # ===== 罗马数字 =====
-                r'^[IVX]+[\.\、]',  # I. II. III.
-            ]
-
-            compiled_patterns = [re.compile(p) for p in numbering_patterns]
-
-            # 分段处理
-            segments = []
-            current_segment = []
-
-            for line_text, confidence in text_lines:
-                line_stripped = line_text.strip()
-
-                # 检查是否匹配编号模式
-                matched = any(p.match(line_stripped) for p in compiled_patterns)
-
-                if matched:
-                    logger.debug(f"✓ 匹配编号: '{line_stripped[:50]}'")
-                    if current_segment:
-                        segments.append(current_segment)
-                    current_segment = [(line_text, confidence)]
-                else:
-                    current_segment.append((line_text, confidence))
-
-            if current_segment:
-                segments.append(current_segment)
-
-            logger.info(f"✓ 规则分段完成: {len(text_lines)}行 → {len(segments)}段")
-
-            # 构建返回结果
-            if len(segments) <= 1:
-                full_text = '\n'.join([text for text, _ in text_lines])
-                block['ocr_text'] = full_text
-                block['is_split'] = False
-                block['segmentation_method'] = 'rules'
-                return [block]
-            else:
-                split_blocks = []
-                for seg_idx, segment_lines in enumerate(segments, 1):
-                    segment_text = '\n'.join([text for text, _ in segment_lines])
-
-                    new_block = block.copy()
-                    new_block.update({
-                        'ocr_text': segment_text,
-                        'segment_index': seg_idx,
-                        'is_split': True,
-                        'total_segments': len(segments),
-                        'original_bbox': block['bbox'],
-                        'segmentation_method': 'rules'
-                    })
-                    split_blocks.append(new_block)
-
-                return split_blocks
+            # ========== 根据配置选择分段方法 ==========
+            if self.segmentation_method == "disabled":
+                return self._no_segmentation(block)
+            elif self.segmentation_method == "llm":
+                return self._llm_segmentation(block)
+            else:  # "rules" 或其他默认都用规则
+                return self._rule_segmentation(block)
 
         except Exception as e:
             logger.error(f"文本块拆分失败: {e}", exc_info=True)
             block['ocr_text'] = ''
             block['is_split'] = False
             return [block]
+
+    def _no_segmentation(self, block):
+        """不分段，直接返回原文"""
+        ocr_result = self._call_ocr_service(
+            block['cropped_image'],
+            preserve_case=True,
+            return_bbox=False
+        )
+
+        full_text = '\n'.join([text for text, _ in ocr_result]) if ocr_result else ''
+        block['ocr_text'] = full_text
+        block['is_split'] = False
+        block['segmentation_method'] = 'none'
+        logger.info("→ 分段已禁用")
+        return [block]
+
+    def _llm_segmentation(self, block):
+        """LLM分段"""
+
+        if not self.llm_segmenter:
+            logger.warning("LLM分段器未初始化，回退到规则分段")
+            return self._rule_segmentation(block)
+
+        # 获取OCR结果（带坐标）
+        seg_config = self.config.get("text_segmentation", {})
+        llm_config = seg_config.get("llm", {})
+        use_coords = llm_config.get("use_coordinates", True)
+
+        ocr_result = self._call_ocr_service(
+            block['cropped_image'],
+            preserve_case=True,
+            return_bbox=use_coords
+        )
+
+        if not ocr_result:
+            block['ocr_text'] = ''
+            block['is_split'] = False
+            return [block]
+
+        logger.info(f"OCR返回: {len(ocr_result)}行，使用坐标={use_coords}")
+
+        try:
+            logger.info("→ 使用LLM进行语义分段...")
+            segmented_text = self.llm_segmenter.split_with_coords(ocr_result)
+            segments = [s.strip() for s in segmented_text.split('\n\n') if s.strip()]
+
+            logger.info(f"✓ LLM分段完成: {len(ocr_result)}行 → {len(segments)}段")
+
+            if len(segments) <= 1:
+                block['ocr_text'] = segments[0] if segments else segmented_text
+                block['is_split'] = False
+                block['segmentation_method'] = 'llm'
+                return [block]
+            else:
+                return self._build_split_blocks_from_text(block, segments, 'llm')
+
+        except Exception as e:
+            logger.error(f"✗ LLM分段失败: {e}")
+
+            if llm_config.get("fallback_to_rules", True):
+                logger.info("→ 回退到规则分段...")
+                return self._rule_segmentation(block)
+            else:
+                full_text = '\n'.join([item[0] for item in ocr_result])
+                block['ocr_text'] = full_text
+                block['is_split'] = False
+                return [block]
+
+    def _rule_segmentation(self, block):
+        """规则分段：优先序号，其次行间距"""
+        # 1. 获取带坐标的OCR结果 (preserve_case=True 保留格式)
+        ocr_result = self.ocr_client.ocr_image_with_bbox(
+            block['cropped_image'],
+            max_long_side=self.config["ocr"].get("max_long_side", 2200),
+            apply_filter=True,
+            preserve_case=True
+        )
+
+        if not ocr_result:
+            block['ocr_text'] = ''
+            block['is_split'] = False
+            return [block]
+
+        logger.info(f"OCR返回: {len(ocr_result)}行 (含坐标)")
+
+        # [关键修改]：在分段前，先清洗每一行的文本！
+        # ocr_result 结构是 [(text, conf, bbox), ...]
+        cleaned_ocr_result = []
+        for item in ocr_result:
+            original_text = item[0]
+            # 调用清洗函数
+            cleaned_text = self._clean_ocr_text(original_text)
+
+            # 重新组装 (text, conf, bbox)，保留原始坐标和置信度
+            # 注意：这里我们替换了 text，这会直接影响后续的正则匹配和最终输出
+            new_item = (cleaned_text, item[1], item[2] if len(item) > 2 else None)
+            cleaned_ocr_result.append(new_item)
+
+            if original_text != cleaned_text:
+                logger.info(f"清洗文本: '{original_text[:20]}...' -> '{cleaned_text[:20]}...'")
+
+        # 使用清洗后的结果继续
+        ocr_result = cleaned_ocr_result
+
+        # 2. 策略一：序号正则分段
+        segments = self._apply_numbering_rules(ocr_result)
+        method_used = 'rules_regex'
+
+        # 3. 策略二：行间距兜底 (如果正则没分出来且行数>1)
+        if len(segments) <= 1 and len(ocr_result) > 1:
+            logger.info("→ 正则未发现分段，尝试基于【行间距】分析...")
+            coord_segments = self._apply_coordinate_rules(ocr_result)
+
+            if len(coord_segments) > 1:
+                segments = coord_segments
+                method_used = 'rules_layout'
+                logger.info(f"✓ 行间距分析生效: 拆分为 {len(segments)} 段")
+
+        # 4. 构建结果
+        if len(segments) <= 1:
+            # 这里的 item[0] 写法是安全的
+            full_text = '\n'.join([item[0] for item in ocr_result])
+            block['ocr_text'] = full_text
+            block['is_split'] = False
+            block['segmentation_method'] = method_used
+            return [block]
+        else:
+            # 调用修复后的构建函数
+            return self._build_split_blocks_from_segments(block, segments, method_used)
+
+    def _apply_coordinate_rules(self, ocr_lines):
+        """基于行间距进行分段"""
+        if not ocr_lines or len(ocr_lines) < 2:
+            return [ocr_lines]
+
+        # 过滤无效数据并排序
+        valid_lines = [line for line in ocr_lines if line[2]]
+        if not valid_lines: return [ocr_lines]
+        sorted_lines = sorted(valid_lines, key=lambda x: x[2][0][1])
+
+        # 计算平均行高
+        heights = [abs(line[2][3][1] - line[2][0][1]) for line in sorted_lines]
+        if not heights: return [ocr_lines]
+        avg_height = sum(heights) / len(heights)
+
+        # 阈值：间距 > 0.8倍行高
+        split_threshold = avg_height * 0.8
+
+        segments = []
+        current_segment = [sorted_lines[0]]
+
+        for i in range(1, len(sorted_lines)):
+            prev = sorted_lines[i - 1]
+            curr = sorted_lines[i]
+            # 计算间距: 当前行顶 - 上一行底
+            prev_bottom = (prev[2][3][1] + prev[2][2][1]) / 2
+            curr_top = (curr[2][0][1] + curr[2][1][1]) / 2
+            gap = curr_top - prev_bottom
+
+            if gap > split_threshold:
+                segments.append(current_segment)
+                current_segment = []
+
+            current_segment.append(curr)
+
+        if current_segment:
+            segments.append(current_segment)
+        return segments
+
+    def _apply_numbering_rules(self, text_lines):
+        """应用编号规则进行分段（增强兼容性）"""
+
+        # 获取配置是否排除子层级 (如 1.1, 2.1)
+        exclude_sub = self.config.get("text_segmentation", {}).get("rules", {}).get("exclude_sub_levels", True)
+
+        numbering_patterns = []
+
+        # 1. 数字 + 点/顿号 (兼容全角点 ． 和空格)
+        # 解释: ^\d+ 匹配数字
+        # \s* 允许数字后有空格
+        # [\.．、] 匹配半角点、全角点、顿号
+        if exclude_sub:
+            # (?!\d) 排除 1.1 这种情况，只匹配 1. 后面不是数字的情况
+            numbering_patterns.append(r'^\d+\s*[\.．、]\s*(?!\d)')
+        else:
+            numbering_patterns.append(r'^\d+\s*[\.．、]')
+
+        # 2. 中文数字 (一、二、...)
+        numbering_patterns.append(r'^[一二三四五六七八九十]+\s*[、\.．]')
+
+        # 3. 章节 (第一条、Section 1)
+        numbering_patterns.append(r'^第[一二三四五六七八九十\d]+[条章节]')
+
+        # 4. 特殊符号 (V1., (1))
+        numbering_patterns.append(r'^V\d+\s*[\.．、]')
+        numbering_patterns.append(r'^[①②③④⑤⑥⑦⑧⑨⑩]')
+
+        # 5. 字母 (A., A、)
+        numbering_patterns.append(r'^[A-Z]\s*[\.．](?!\d)')  # 避免匹配 A.1
+        numbering_patterns.append(r'^[A-Z]\s*、')
+
+        compiled_patterns = [re.compile(p) for p in numbering_patterns]
+
+        segments = []
+        current_segment = []
+
+        for item in text_lines:
+            line_text = item[0]
+            # 去除首尾空白进行匹配，但内容保留原样
+            line_stripped = line_text.strip()
+
+            matched = False
+            for p in compiled_patterns:
+                if p.match(line_stripped):
+                    matched = True
+                    break
+
+            if matched:
+                logger.debug(f"✓ 匹配分段序号: '{line_stripped[:15]}...'")
+                # 如果当前段落有内容，先保存
+                if current_segment:
+                    segments.append(current_segment)
+                # 开启新段落
+                current_segment = [item]
+            else:
+                # 续接当前段落
+                current_segment.append(item)
+
+        # 保存最后一段
+        if current_segment:
+            segments.append(current_segment)
+
+        return segments
+
+
+    def _build_split_blocks_from_segments(self, block, segments, method):
+        """从segments构建split_blocks"""
+        split_blocks = []
+        for seg_idx, segment_lines in enumerate(segments, 1):
+            segment_text = '\n'.join([str(item[0]) for item in segment_lines])
+
+            new_block = block.copy()
+            new_block.update({
+                'ocr_text': segment_text,
+                'segment_index': seg_idx,
+                'is_split': True,
+                'total_segments': len(segments),
+                'original_bbox': block['bbox'],
+                'segmentation_method': method
+            })
+            split_blocks.append(new_block)
+        return split_blocks
+
+    def _build_split_blocks_from_text(self, block, text_segments, method):
+        """从文本列表构建split_blocks"""
+        split_blocks = []
+        for seg_idx, segment_text in enumerate(text_segments, 1):
+            new_block = block.copy()
+            new_block.update({
+                'ocr_text': segment_text,
+                'segment_index': seg_idx,
+                'is_split': True,
+                'total_segments': len(text_segments),
+                'original_bbox': block['bbox'],
+                'segmentation_method': method
+            })
+            split_blocks.append(new_block)
+        return split_blocks
 
     def _group_images_with_reading_order(self, detections, reading_order_result):
         """按阅读顺序分组图像 - 支持所有检测类型（优化版）"""
@@ -915,7 +1084,7 @@ class KZSectionToolingService:
 
         return grouped_images
 
-    from typing import List, Dict, Tuple, Optional, Any
+
     def _build_segment_info(self, blocks):
         """
         构建分段信息
@@ -1122,48 +1291,6 @@ class KZSectionToolingService:
             # 绘制文字（使用计算好的反差色）
             draw.text((bg_x1 + padding, bg_y1 + padding), text_str, fill=text_color, font=font)
 
-    def _draw_reading_order_label(self, draw, blocks, color_scheme, font, prefix):
-        """绘制阅读顺序标签 - 修正方法名和实现"""
-        first_block = blocks[0]
-        bbox = first_block.get('original_bbox', first_block['bbox'])
-        order_display = first_block.get('order_display', '')
-
-        # 如果没有order_display，使用传统方式
-        if not order_display:
-            order = first_block.get('inside_order' if prefix == 'IN' else 'outside_order', 0)
-            text = f"{prefix}-{order} [{len(blocks)}段]" if len(blocks) > 1 and first_block.get(
-                'is_split') else f"{prefix}-{order}"
-        else:
-            text = order_display
-
-        x1, y1, x2, y2 = map(int, bbox)
-        color = color_scheme.get(first_block['type'], '#FFFF00')
-
-        # 绘制边框
-        draw.rectangle([x1, y1, x2, y2], outline=color, width=8)
-
-        # 绘制标签
-        try:
-            bbox_text = draw.textbbox((0, 0), text, font=font)
-        except:
-            bbox_text = (0, 0, 150, 40)
-
-        text_width, text_height = bbox_text[2] - bbox_text[0], bbox_text[3] - bbox_text[1]
-        padding = 10
-
-        try:
-            image_width, _ = draw.im.size
-        except AttributeError:
-            image_width, _ = draw.im.getbbox()[2:]
-
-        bg_x1 = max(0, x1 - 5)
-        bg_y1 = max(0, y1 - text_height - padding * 2 - 5)
-        bg_x2 = min(image_width, bg_x1 + text_width + padding * 2)
-        bg_y2 = y1 - 5
-
-        draw.rectangle([bg_x1, bg_y1, bg_x2, bg_y2], fill=color)
-        draw.text((bg_x1 + padding, bg_y1 + padding), text, fill='#FFFFFF', font=font)
-
     def _merge_split_blocks(self, blocks):
         blocks_by_bbox = {}
         for block in blocks:
@@ -1338,8 +1465,10 @@ class KZSectionToolingService:
         # 否则重新OCR
         try:
             logger.debug("通过OCR服务重新识别文本")
+            # 这里调用的是 _call_ocr_service，它默认如果不传 return_bbox=True，返回的是 2个元素
             lines = self._call_ocr_service(img)
-            return '\n'.join([text for text, _ in lines]) if lines else ''
+            # 为了保险，这里也改为 item[0]
+            return '\n'.join([item[0] for item in lines]) if lines else ''
         except Exception as e:
             logger.warning(f"OCR识别失败: {e}")
             return ''
