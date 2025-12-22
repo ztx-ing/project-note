@@ -660,7 +660,12 @@ def kz_recognize(data, bucket, token):
                 "context": context_list
             },
             "outside_range": {
-                "table": out_list
+                "vertical_section_drawing":[],
+                "tooling_drawing":[],
+                "horizontal_section_drawing":[],
+                "control_point":[],
+                "engraving_position":[{"static_curve": []}],
+                "context": out_list
             },
             "debug_info": debug_info,
             "llm_service_status": {
