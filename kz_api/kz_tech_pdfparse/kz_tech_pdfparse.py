@@ -182,20 +182,20 @@ def is_likely_header_footer(item: dict, all_items: List[dict], page_height: int 
 
         # 内容较长的表格可能是正文表格，不删除
         if len(table_text) > 200:
-            logger.info(f"保护长内容表格（{len(table_text)}字符），不判定为页眉页脚")
+            # logger.info(f"保护长内容表格（{len(table_text)}字符），不判定为页眉页脚")
             return False
 
         # 表格标题包含编号格式，可能是正文表格
         table_caption = item.get("table_caption", [])
         caption_text = " ".join(table_caption) if isinstance(table_caption, list) else str(table_caption)
         if re.match(r'^\s*\d+(\.\d+)*\s+', caption_text):
-            logger.info(f"保护带编号标题的表格: {caption_text[:50]}")
+            # logger.info(f"保护带编号标题的表格: {caption_text[:50]}")
             return False
 
         # 表格包含多行数据（超过3行），可能是正文表格
         row_count = table_body.count('<tr')
         if row_count > 3:
-            logger.info(f"保护多行表格（{row_count}行），不判定为页眉页脚")
+            # logger.info(f"保护多行表格（{row_count}行），不判定为页眉页脚")
             return False
 
 
@@ -394,9 +394,9 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
             text = extract_text_from_item(item)
             if text:
                 header_footer_texts.add(text.strip())
-                logger.info(f"检测到误分类的页眉页脚（类型：{t}）: {text[:50]}...")
+                # logger.info(f"检测到误分类的页眉页脚（类型：{t}）: {text[:50]}...")
 
-    logger.info(f"识别到 {len(header_footer_texts)} 条页眉页脚文本")
+    # logger.info(f"识别到 {len(header_footer_texts)} 条页眉页脚文本")
 
     # ========== 第二步：处理内容并过滤页眉页脚 ==========
     content_modify_end = []
@@ -410,7 +410,7 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
 
             # 跳过被检测为页眉页脚的误分类块
             if is_likely_header_footer(item, content_list):
-                logger.info(f"过滤误分类的页眉页脚块（类型：{t}）")
+                # logger.info(f"过滤误分类的页眉页脚块（类型：{t}）")
                 continue
 
             page_idx = item.get("page_idx", 0)
@@ -439,20 +439,24 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                 image_url_name = image_url.name
 
                 try:
-                    image_code = images[image_url_name]
+                    image_code = images.get(image_url_name)
+                    if image_code is None:
+                        logger.error(f"images字典中没有找到图片: {image_url_name}")
+                        continue
                     img_temp_all_path = os.path.join(img_temp_path, image_url_name)
                     os.makedirs(img_temp_path, exist_ok=True)
                     save_base64_image(image_code, img_temp_all_path)
 
-                    # 带后缀的文件名（非常关键）
-                    image_filename = image_url.name  # xxx.jpg / xxx.png
-
+                    image_filename = image_url.name
                     dmc_id = dmcutil.upload_file(
                         bucket,
                         image_filename,
                         img_temp_all_path,
                         tenantId=tenantId
                     )
+                    if dmc_id is None:
+                        logger.error(f"DMC上传返回None, 文件: {image_filename}")
+                        continue
 
                     content_item["content"] = "<image></image>"
                     content_item["img_dmc_id"] = dmc_id
@@ -488,7 +492,10 @@ def process_content(content_list: List[dict], images: dict, bucket, tenantId: st
                     table_image_url = Path(img_path)
                     table_image_name = table_image_url.name
                     try:
-                        table_image_code = images[table_image_name]
+                        table_image_code = images.get(table_image_name)
+                        if table_image_code is None:
+                            logger.error(f"images字典中没有找到表格图片: {table_image_name}")
+                            continue
                         img_temp_all_path = os.path.join(img_temp_path, table_image_name)
                         os.makedirs(img_temp_path, exist_ok=True)
                         save_base64_image(table_image_code, img_temp_all_path)
