@@ -4,12 +4,16 @@ import requests
 import json
 import logging
 
+logging.basicConfig(
+    level=logging.INFO,  # 设置为 INFO 级别
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 logger = logging.getLogger(__name__)
 
 
 def get_tenantId_zhuxuan(token):
     """
-    用用户 token 调 IAM 解析 tenantId
+    用户 token 调 IAM 解析 tenantId
     """
     if not token:
         logger.error("token 为空，无法解析 tenantId")
@@ -23,18 +27,36 @@ def get_tenantId_zhuxuan(token):
         'Content-Type': 'application/json'
     }
 
+    try:
+        response = requests.post(url, headers=headers, timeout=10)
+        
+        # 检查响应状态码
+        if response.status_code == 401:
+            logger.error(f"Token 已过期或无效，状态码: {response.status_code}")
+            return None
+        elif response.status_code != 200:
+            logger.error(f"IAM 请求失败，状态码: {response.status_code}, 响应: {response.text}")
+            return None
+            
+        response_data = response.json()
+        tenantId = response_data.get('tenantId')
 
-    response = requests.post(url, headers=headers)
+        if tenantId:
+            logger.info(f"成功解析 tenantId: {tenantId}")
+        else:
+            logger.warning(f"IAM 返回无 tenantId，完整响应: {response_data}")
 
-
-    tenantId = json.loads(response.text).get('tenantId')
-
-    if tenantId:
-        logger.info(f"成功解析 tenantId: {tenantId}")
-    else:
-        logger.warning("IAM 返回无 tenantId，请检查 token 是否有效")
-
-    return tenantId
+        return tenantId
+        
+    except requests.exceptions.Timeout:
+        logger.error("IAM 请求超时")
+        return None
+    except requests.exceptions.RequestException as e:
+        logger.error(f"IAM 请求异常: {e}")
+        return None
+    except json.JSONDecodeError as e:
+        logger.error(f"IAM 响应解析失败: {e}, 响应内容: {response.text}")
+        return None
 
 
 def get_tenantId_from_request(request):
