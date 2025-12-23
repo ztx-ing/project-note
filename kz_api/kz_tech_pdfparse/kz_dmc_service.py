@@ -54,7 +54,7 @@ class DmcUtil:
                 'file': file_tuple,
                 'fileInfo': (None, json.dumps(file_info), 'application/json')
             }
-            headers = {'digi-middleware-auth-user': self.token}
+            headers = {'digi-middleware-auth-user': self.get_user_token()}
             response = requests.post(url, headers=headers, files=files)
             dmc_id = json.loads(response.text).get('data').get("id")
             return dmc_id
