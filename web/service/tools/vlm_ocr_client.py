@@ -11,7 +11,9 @@ import os
 from typing import Optional, Tuple
 from PIL import Image
 
-logger = logging.getLogger(__name__)
+from web.util.log_setting import setup_logging
+
+logger = setup_logging()
 
 
 class VLMOCRClient:
@@ -123,25 +125,25 @@ class VLMOCRClient:
             max_side: int = 0,
             jpeg_quality: int = 95,
             timeout: int = 60,
-            apply_post_process: bool = True
+            apply_post_process: bool = True,
+            save_debug_images: bool = True,  # 新增：是否保存调试图片
+            debug_image_dir: str = "temp/vlm_debug"  # 新增：调试图片保存目录
     ):
-        """
-        初始化VLM OCR客户端
-
-        Args:
-            base_url: VLM服务地址
-            model: 模型ID
-            max_side: 图片最大边长（0表示不缩放）
-            jpeg_quality: JPEG压缩质量
-            timeout: 请求超时时间
-            apply_post_process: 是否应用后处理
-        """
         self.base_url = base_url or os.getenv("VLM_BASE_URL", "http://172.16.30.191:8001/v1")
         self.model = model or os.getenv("VLM_MODEL", "openchat")
         self.max_side = max_side
         self.jpeg_quality = jpeg_quality
         self.timeout = timeout
         self.apply_post_process = apply_post_process
+
+        # 新增：调试图片配置
+        self.save_debug_images = save_debug_images
+        self.debug_image_dir = debug_image_dir
+
+        # 创建调试目录
+        if self.save_debug_images:
+            os.makedirs(self.debug_image_dir, exist_ok=True)
+            logger.info(f"✓ VLM调试图片将保存到: {self.debug_image_dir}")
 
         try:
             from openai import OpenAI
@@ -151,9 +153,49 @@ class VLMOCRClient:
             logger.error(f"VLM OCR客户端初始化失败: {e}")
             raise
 
-    def _encode_image(self, pil_img: Image.Image) -> Tuple[Optional[str], Optional[str]]:
-        """将PIL图像编码为base64"""
+    def _save_debug_image(self, pil_img: Image.Image, stage: str) -> str:
+        """
+        保存调试图片
+
+        Args:
+            pil_img: PIL图像对象
+            stage: 阶段标识 (如 "original", "resized", "encoded")
+
+        Returns:
+            保存的文件路径
+        """
+        if not self.save_debug_images:
+            return ""
+
         try:
+            from datetime import datetime
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            filename = f"vlm_{stage}_{timestamp}.jpg"
+            filepath = os.path.join(self.debug_image_dir, filename)
+
+            # 保存为JPEG
+            if pil_img.mode != 'RGB':
+                pil_img = pil_img.convert('RGB')
+            pil_img.save(filepath, format="JPEG", quality=95)
+
+            logger.info(f"✓ 保存调试图片: {filepath} (尺寸: {pil_img.size})")
+            return filepath
+
+        except Exception as e:
+            logger.warning(f"保存调试图片失败: {e}")
+            return ""
+
+    def _encode_image(self, pil_img: Image.Image) -> Tuple[Optional[str], Optional[str], Optional[Image.Image]]:
+        """
+        将PIL图像编码为base64
+
+        Returns:
+            (mime_type, base64_data, processed_image)
+        """
+        try:
+            # 保存原始图片
+            self._save_debug_image(pil_img, "1_original")
+
             img = pil_img.convert("RGB")
             w, h = img.size
 
@@ -162,16 +204,28 @@ class VLMOCRClient:
                 scale = self.max_side / max(w, h)
                 new_size = (max(1, int(w * scale)), max(1, int(h * scale)))
                 img = img.resize(new_size, Image.LANCZOS)
-                logger.debug(f"图片缩放: {w}x{h} -> {new_size[0]}x{new_size[1]}")
+                logger.info(f"图片缩放: {w}x{h} -> {new_size[0]}x{new_size[1]}")
+
+                # 保存缩放后的图片
+                self._save_debug_image(img, "2_resized")
 
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=self.jpeg_quality)
             base64_data = base64.b64encode(buf.getvalue()).decode("utf-8")
-            return "image/jpeg", base64_data
+
+            # 保存最终编码的图片（和发送给VLM的完全一致）
+            final_img = Image.open(io.BytesIO(buf.getvalue()))
+            self._save_debug_image(final_img, "3_encoded_final")
+
+            # 记录图片大小
+            img_size_kb = len(buf.getvalue()) / 1024
+            logger.info(f"编码后图片大小: {img_size_kb:.1f} KB")
+
+            return "image/jpeg", base64_data, img
 
         except Exception as e:
             logger.error(f"图片编码失败: {e}")
-            return None, None
+            return None, None, None
 
     def _post_process_segmentation(self, text: str) -> str:
         """后处理：确保顶级序号前有空行，子序号内容紧密相连"""
@@ -230,21 +284,18 @@ class VLMOCRClient:
     def ocr_image(self, pil_img: Image.Image) -> str:
         """
         对图片进行OCR识别并分段
-
-        Args:
-            pil_img: PIL图像对象
-
-        Returns:
-            处理后的文本（段落间用双换行分隔）
         """
-        # 编码图片
-        mime_type, base64_image = self._encode_image(pil_img)
+        # 编码图片（同时保存调试图片）
+        mime_type, base64_image, processed_img = self._encode_image(pil_img)
         if not base64_image:
             logger.error("图片编码失败")
             return ""
 
         try:
-            logger.info(f"调用VLM进行OCR，图片大小: {pil_img.size}")
+            if processed_img:
+                logger.info(f"调用VLM进行OCR，发送图片大小: {processed_img.size}")
+            else:
+                logger.info(f"调用VLM进行OCR，原始图片大小: {pil_img.size}")
 
             response = self.client.chat.completions.create(
                 model=self.model,
@@ -253,10 +304,7 @@ class VLMOCRClient:
                     {
                         "role": "user",
                         "content": [
-                            {
-                                "type": "image_url",
-                                "image_url": {"url": f"data:{mime_type};base64,{base64_image}"}
-                            },
+                            {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{base64_image}"}},
                         ],
                     }
                 ],

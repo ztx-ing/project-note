@@ -77,8 +77,8 @@ CONFIG = {
 
     # --- 可视化配置 ---
     "visualization_options": {
-        "draw_all_detections": True,
-        "draw_reading_order": True,  # 如果设为 True，会调用优化后的画图逻辑
+        "draw_all_detections": False,
+        "draw_reading_order": False,  # 如果设为 True，会调用优化后的画图逻辑
         # 定义不同区域的配色方案 (阅读顺序连线或标号颜色)
         "color_schemes": {
             "inside": {"text": "#0000FF", "table": "#00FFFF"},  # 蓝色系
@@ -153,6 +153,7 @@ CONFIG = {
         # ========== 新增：VLM OCR配置 ==========
         "vlm": {
             "enabled": True,
+            "save_debug_images": False,
             "base_url": os.environ.get("vlm_base_url", "http://172.16.30.191:8001/v1"),
             "model": os.environ.get("vlm_model", "openchat"),
             "max_side": 0,  # 0表示不缩放
@@ -340,7 +341,8 @@ class KZSectionToolingService:
                     max_side=vlm_config.get("max_side", 0),
                     jpeg_quality=vlm_config.get("jpeg_quality", 95),
                     timeout=vlm_config.get("timeout", 60),
-                    apply_post_process=vlm_config.get("apply_post_process", True)
+                    apply_post_process=vlm_config.get("apply_post_process", True),
+                    save_debug_images=vlm_config.get("save_debug_images",False),
                 )
                 logger.info("✓ VLM OCR客户端已初始化")
             except Exception as e:
@@ -1153,6 +1155,52 @@ class KZSectionToolingService:
             # 调用修复后的构建函数
             return self._build_split_blocks_from_segments(block, segments, method_used)
 
+    def _validate_and_refine_vlm_segments(self, segments):
+        """
+        对VLM分段结果应用规则验证和修正
+        检查每个段落内部是否还包含多个顶级序号，如果有则进一步拆分
+
+        Args:
+            segments: VLM返回的文本段落列表
+
+        Returns:
+            修正后的段落列表
+        """
+        refined_segments = []
+        modified_count = 0
+
+        for seg_idx, segment in enumerate(segments, 1):
+            # 将段落按行分割
+            lines = segment.strip().splitlines()
+
+            # 转换为类似OCR结果的格式（没有坐标，只有文本）
+            # 格式：[(text, confidence, bbox), ...]
+            pseudo_ocr_lines = [(line.strip(), 1.0, None) for line in lines if line.strip()]
+
+            if not pseudo_ocr_lines:
+                continue
+
+            # 应用编号规则分段（重用现有逻辑）
+            sub_segments = self._apply_numbering_rules(pseudo_ocr_lines)
+
+            if len(sub_segments) > 1:
+                # 发现内部还有多个顶级序号段落，需要拆分
+                logger.info(f"  段落{seg_idx}内发现{len(sub_segments)}个子段，拆分中...")
+                modified_count += 1
+
+                for sub_seg_lines in sub_segments:
+                    # 重新组装成文本
+                    sub_text = '\n'.join([item[0] for item in sub_seg_lines])
+                    refined_segments.append(sub_text)
+            else:
+                # 没有需要拆分的，保持原样
+                refined_segments.append(segment)
+
+        if modified_count > 0:
+            logger.info(f"✓ 规则修正：{len(segments)}段 → {len(refined_segments)}段 (修正了{modified_count}个段落)")
+
+        return refined_segments
+
     def _vlm_segmentation(self, block):
         """VLM分段：使用视觉语言模型直接进行OCR和分段"""
 
@@ -1166,7 +1214,7 @@ class KZSectionToolingService:
         try:
             logger.info("→ 使用VLM进行OCR和分段...")
 
-            # 调用VLM OCR获取分段列表
+            # ========== 步骤1：调用VLM获取初步分段 ==========
             segments = self.vlm_ocr_client.ocr_image_to_segments(block['cropped_image'])
 
             if not segments:
@@ -1181,15 +1229,19 @@ class KZSectionToolingService:
 
             logger.info(f"✓ VLM分段完成: {len(segments)}个段落")
 
-            # 只有一个段落，不需要拆分
-            if len(segments) == 1:
-                block['ocr_text'] = segments[0]
+            # ========== 步骤2：应用规则验证和修正（不调用大模型！）==========
+            if vlm_config.get("apply_post_process", True):
+                logger.info("→ 对VLM结果应用后处理规则...")
+                segments = self._validate_and_refine_vlm_segments(segments)
+
+            # ========== 步骤3：构建最终结果 ==========
+            if len(segments) <= 1:
+                block['ocr_text'] = segments[0] if segments else ''
                 block['is_split'] = False
                 block['segmentation_method'] = 'vlm'
                 return [block]
-
-            # 多个段落，构建拆分块
-            return self._build_split_blocks_from_text(block, segments, 'vlm')
+            else:
+                return self._build_split_blocks_from_text(block, segments, 'vlm')
 
         except Exception as e:
             logger.error(f"✗ VLM分段失败: {e}", exc_info=True)
@@ -1201,6 +1253,28 @@ class KZSectionToolingService:
                 block['ocr_text'] = ''
                 block['is_split'] = False
                 return [block]
+
+    def _post_process_segment(self, text):
+        """
+        对单个分段应用后处理规则（兜底）
+
+        主要处理：
+        1. 序号格式修复（1。 → 1.）
+        2. 罗马数字修复（II. → 11.）
+        3. 全角/半角统一
+        """
+        if not text:
+            return text
+
+        lines = text.split('\n')
+        processed_lines = []
+
+        for line in lines:
+            # 应用已有的清洗规则
+            cleaned = self._clean_ocr_text(line)
+            processed_lines.append(cleaned)
+
+        return '\n'.join(processed_lines)
 
     def _apply_coordinate_rules(self, ocr_lines):
         """基于行间距进行分段"""
