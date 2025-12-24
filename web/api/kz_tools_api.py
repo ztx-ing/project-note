@@ -636,17 +636,34 @@ def kz_recognize(data, bucket, token):
 
         context_list.sort(key=lambda x: x.get("idx", 0))
 
+        # ========== 修复后 ==========
         out_list = []
         if len(out_datas) > 0:
             for i, out_data in enumerate(out_datas):
                 logger.info(f"处理outside {i + 1}/{len(out_datas)}")
+
                 if isinstance(out_data, dict):
-                    if "image" in out_data:
-                        out_res = kz_table({"content": out_data["image"]}, bucket, token)
+                    out_type = out_data.get("type", "")
+                    out_content = out_data.get("content")
+
+                    if out_type == "table":
+                        # 表格：content 是 Image 对象，需要调用 kz_table 处理
+                        out_res = kz_table({"content": out_content}, bucket, token)
+                        out_res["idx"] = out_data.get("idx")
+                        out_res["type"] = "table"
+                    elif out_type == "text":
+                        # 文本：content 是字符串，直接保留原数据
+                        out_res = out_data
                     else:
-                        out_res = kz_table({"content": out_data}, bucket, token)
+                        # 兼容旧格式：如果有 image 字段
+                        if "image" in out_data:
+                            out_res = kz_table({"content": out_data["image"]}, bucket, token)
+                        else:
+                            out_res = out_data
                 else:
+                    # 直接是 Image 对象（兼容旧格式）
                     out_res = kz_table({"content": out_data}, bucket, token)
+
                 out_list.append(out_res)
 
         # 组装结果
@@ -660,7 +677,12 @@ def kz_recognize(data, bucket, token):
                 "context": context_list
             },
             "outside_range": {
-                "table": out_list
+                "vertical_section_drawing":[],
+                "tooling_drawing":[],
+                "horizontal_section_drawing":[],
+                "control_point":[],
+                "engraving_position":[{"static_curve": []}],
+                "context": out_list
             },
             "debug_info": debug_info,
             "llm_service_status": {

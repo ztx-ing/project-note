@@ -18,7 +18,7 @@ from rapidfuzz import fuzz
 # 从项目导入所需的模块和配置
 from web.service.tools.ocr_client import OCRClient
 from web.util.font_util import FontLoader
-from web.util.image_util import draw_detections
+# from web.util.image_util import draw_detections
 from config import dmc_username, dmc_pwdhash, dmc_url, yolo_url, kz_file_limit_size, kz_heartbeat_interval
 # from web.util.dmc_util import DmcUtil
 from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
@@ -28,53 +28,65 @@ from web.util.log_setting import setup_logging
 logger = setup_logging()
 
 # 全局配置
+# 全局配置 (精简优化版)
 CONFIG = {
-    "margin_ratio": 0.05,
+    # --- 基础设置 ---
     "output_dir": "temp/results",
-    "max_pages": 5,
-    "default_bucket": "KSC",
+    "max_pages": 5,  # PDF最大处理页数
+    "default_bucket": "KSC",  # DMC默认存储桶
+    "save_intermediate_results": False,  # 是否保存中间过程图片(调试用)
+
+    # --- 字体设置 (本地画图用) ---
     "font_path": "arial.ttf",
-    "font_size": 24,
-    "class_names": {
-        0: "section", 1: "tooling", 2: "table", 3: "text", 4: "kezi",
-        5: "keziw", 6: "quxian", 7: "tuyou", 8: "other_zhuangzhi",
-        9: "unknown", 10: "inside", 11: "hengpou", 12: "strength", 13: "quxian_s",
-    },
-    "box_colors": {
-        "section": "#FF0000", "tooling": "#0000FF", "table": "#008000", "text": "#FFFF00",
-        "kezi": "#00FFFF", "keziw": "#FF00FF", "quxian": "#A52A2A", "tuyou": "#FFC0CB",
-        "other_zhuangzhi": "#808080", "unknown": "#FFA500", "inside": "#800080",
-        "hengpou": "#008080", "strength": "#FFC0CB", "quxian_s": "#FFA500"
-    },
-    "category_map": {
-        "section": "poumian", "tooling": "gongzhuang", "table": "table", "text": "text",
-        "kezi": "kezi", "keziw": "keziw", "quxian": "quxian", "tuyou": "tuyou",
-        "other_zhuangzhi": "other_zhuangzhi", "unknown": "unknown", "inside": "inside",
-        "hengpou": "hengpou", "strength": "strength", "quxian_s": "quxian_s"
-    },
+    "font_size": 24,  # (注: 新版画图代码已自动缩放字号，此基准值仍需保留)
+
+    # ---  阈值设置 ---
+    # 逻辑：只需定义与全局阈值(0.25)不同的类别。
+    # 代码中已使用 .get(name, conf_threshold) 获取，未定义的会自动用 0.25
+    "conf_threshold": 0.25,  # 全局默认阈值
     "class_thresholds": {
-        "section": 0.6, "tooling": 0.6, "table": 0.25, "text": 0.25,
-        "kezi": 0.25, "keziw": 0.25, "quxian": 0.25, "tuyou": 0.25,
-        "other_zhuangzhi": 0.25, 'unknown': 0.25, 'inside': 0.25,
-        'hengpou': 0.25, "strength": 0.25, "quxian_s": 0.25,
+        "section": 0.6,  # 只有这两个需要高置信度
+        "tooling": 0.6,
+        # 其他所有类别 (table, text, inside...) 默认走 0.25，无需在此罗列
     },
-    "conf_threshold": 0.25,
-    "save_intermediate_results": False,
-    "visualize_reading_order": True,
+
+    # --- 颜色定义 (用于画图) ---
+    # 确保包含了你新训练的所有类别
+    "box_colors": {
+        "section": "#FF0000", "tooling": "#0000FF",
+        "table": "#008000", "text": "#FFFF00",
+        "inside": "#800080", "hengpou": "#008080", "quxian_s": "#FFA500",  # 新类别
+        "kezi": "#00FFFF", "keziw": "#FF00FF", "quxian": "#A52A2A",
+        "tuyou": "#FFC0CB", "other_zhuangzhi": "#808080", "unknown": "#FFA500",
+        "strength": "#FFC0CB"
+    },
+
+    # --- 下游接口映射 ---
+    # 将 YOLO 的英文名映射为下游接口需要的字段名
+    "category_map": {
+        # 特殊映射
+        "section": "poumian",
+        "tooling": "gongzhuang",
+        # 原样映射 (虽然 key=value，但留着作为“白名单”更安全)
+        "table": "table", "text": "text",
+        "inside": "inside", "hengpou": "hengpou", "quxian_s": "quxian_s",
+        "kezi": "kezi", "keziw": "keziw", "quxian": "quxian",
+        "tuyou": "tuyou", "strength": "strength",
+        "other_zhuangzhi": "other_zhuangzhi", "unknown": "unknown"
+    },
+
+    # --- 可视化配置 ---
     "visualization_options": {
         "draw_all_detections": False,
-        "draw_reading_order": False,
+        "draw_reading_order": False,  # 如果设为 True，会调用优化后的画图逻辑
+        # 定义不同区域的配色方案 (阅读顺序连线或标号颜色)
         "color_schemes": {
-            "inside": {"text": "#0000FF", "table": "#00FFFF"},
-            "outside": {"text": "#FF0000", "table": "#00FF00"}
+            "inside": {"text": "#0000FF", "table": "#00FFFF"},  # 蓝色系
+            "outside": {"text": "#FF0000", "table": "#00FF00"}  # 红绿系
         }
     },
-    "use_onnx_model": False,
-    "torch_model_path": "app/llm/tools/torch_yolo/best.pt",
-    "onnx_model_path": "app/llm/tools/onnx_yolo/best.onnx",
-    "ocr": {
-        "max_long_side": 2200
-    },
+
+    # --- 控制点表格规则 (保持不变) ---
     "control_table": {
         "category_name": "control_table",
         "stop_after_first": True,
@@ -98,125 +110,188 @@ CONFIG = {
             "STATICT": "STATIC", "HEIGTH": "HEIGHT", "LODE": "LOAD", "FORCR": "FORCE",
             "PRÜFKRAFT": "PRUEFKRAFT", "PRUFKRAFT": "PRUEFKRAFT"
         },
-        "header_regex": [
-            r"\bF\s*\(N\)", r"\bH\s*\(MM\)"
-        ]
+        "header_regex": [r"\bF\s*\(N\)", r"\bH\s*\(MM\)"]
     },
-    # OCR服务配置
+
+    # ========== 视觉服务配置（矫正+检测合并）==========
+    "vision_service": {
+        "enabled": True,
+        "preprocess_url": os.environ.get('preprocess_service_url', 'http://localhost:5002'),
+        "detect_url": os.environ.get('yolo_url', 'http://localhost:8079'),
+        "timeout": 60,
+        "max_size": 4096,
+    },
+
+    # --- OCR服务配置 ---
+    "ocr": {"max_long_side": 2200},
     "ocr_service": {
         "url": os.environ.get('ocr_service_url', 'http://localhost:5001'),
         "timeout": int(os.environ.get('OCR_TIMEOUT', '30')),
         "max_retries": int(os.environ.get('OCR_MAX_RETRIES', '3')),
     },
+
+    # ========== 文本分段配置 ==========
+    "text_segmentation": {
+        "method": "vlm",  # 可选: "rules" | "llm" | "vlm" | "disabled"
+
+        # 规则分段配置
+        "rules": {
+            "enabled": True,
+            "exclude_sub_levels": True,
+        },
+
+        # LLM分段配置（原有的）
+        "llm": {
+            "enabled": False,
+            "use_coordinates": True,
+            "fallback_to_rules": True,
+            "base_url": os.environ.get("llm_base_url", "http://localhost:8088/v1"),
+            "model": os.environ.get("llm_model", "Qwen/Qwen3-8B-AWQ"),
+            "temperature": 0,
+        },
+
+        # ========== 新增：VLM OCR配置 ==========
+        "vlm": {
+            "enabled": True,
+            "save_debug_images": False,
+            "base_url": os.environ.get("vlm_base_url", "http://172.16.30.191:8001/v1"),
+            "model": os.environ.get("vlm_model", "openchat"),
+            "max_side": 0,  # 0表示不缩放
+            "jpeg_quality": 95,
+            "timeout": 60,
+            "apply_post_process": True,  # 是否应用后处理规则
+            "fallback_to_rules": True,  # VLM失败时回退到规则分段
+        },
+    },
+
 }
 
 if CONFIG['save_intermediate_results']:
     os.makedirs(CONFIG['output_dir'], exist_ok=True)
     logger.info(f"结果目录: {CONFIG['output_dir']}")
 
+import numpy as np
+
 
 class ReadingOrderProcessor:
-    """阅读顺序还原 - 纯基于位置排序，支持分栏"""
+    """
+    针对 HI Mando 复杂布局的深度优化版。
+    核心逻辑：X轴投影密度分析 + 严格泳道优先排序。
+    """
 
     def __init__(self, **kwargs):
-        self.max_columns_to_test = kwargs.get('max_columns', 4)
+        # 只要水平方向重叠度低于 10%，就视为独立泳道
+        self.lane_split_sensitivity = 0.1
 
     def process_detections(self, detections):
-        text_detections = [d for d in detections if d['class_name'] in ['text', 'table']]
-        if not text_detections:
-            return {"has_inside": False, "all_blocks": [], "total_blocks": 0}
+        # 1. 预处理
+        valid_detections = [d for d in detections if d['class_name'] not in ['inside']]
+        if not valid_detections:
+            return {"all_blocks": [], "total_blocks": 0}
 
-        inside_boxes = [d['bbox'] for d in detections if d['class_name'] == 'inside']
-        if inside_boxes:
-            inside_blocks, outside_blocks = [], []
-            for block in text_detections:
-                if self._is_inside_bbox(block['bbox'], inside_boxes[0]):
-                    inside_blocks.append(block)
-                else:
-                    outside_blocks.append(block)
-
-            ordered_inside = self._restore_reading_order(inside_blocks, "框内")
-            ordered_outside = self._restore_reading_order(outside_blocks, "框外")
-            all_ordered_blocks = ordered_inside + ordered_outside
-        else:
-            all_ordered_blocks = self._restore_reading_order(text_detections, "全部")
-
-        return self._format_blocks_no_ocr(all_ordered_blocks)
-
-    def _restore_reading_order(self, detections, group_name=""):
-        from sklearn.cluster import KMeans
-        from sklearn.metrics import silhouette_score
-
-        if not detections:
-            return []
-
-        logger.info(f"\n======== 开始处理 {group_name} 组 ({len(detections)}个块) ========")
-        x_centers = np.array([[(b['bbox'][0] + b['bbox'][2]) / 2] for b in detections])
-
-        if len(detections) <= 2:
-            logger.info("块数量少于等于2，按单栏处理")
-            return sorted(detections, key=lambda b: (b['bbox'][1], b['bbox'][0]))
-
-        best_k, best_score, best_kmeans = 1, -1, None
-        max_k_to_try = min(self.max_columns_to_test, len(detections) - 1)
-
-        logger.info("开始寻找最佳栏数...")
-        for k in range(2, max_k_to_try + 1):
-            try:
-                kmeans = KMeans(n_clusters=k, random_state=0, n_init='auto').fit(x_centers)
-                score = silhouette_score(x_centers, kmeans.labels_)
-                logger.info(f"  测试 {k} 栏... 轮廓系数得分: {score:.4f}")
-                if score > best_score:
-                    best_score, best_k, best_kmeans = score, k, kmeans
-            except Exception as e:
-                logger.warning(f"  测试 {k} 栏失败: {e}")
-
-        if best_score < 0.6:
-            best_k = 1
-        logger.info(f"==> 最终决定：最佳栏数为 {best_k} 栏")
-
-        if best_k == 1:
-            ordered = sorted(detections, key=lambda b: (b['bbox'][1], b['bbox'][0]))
-        else:
-            labels = best_kmeans.labels_
-            sorted_cluster_indices = np.argsort(best_kmeans.cluster_centers_.flatten())
-            from collections import defaultdict
-            column_blocks = defaultdict(list)
-            for i, label in enumerate(labels):
-                column_blocks[label].append(detections[i])
-
-            ordered = []
-            for cluster_idx in sorted_cluster_indices:
-                column_sorted = sorted(
-                    column_blocks[cluster_idx],
-                    key=lambda b: (round(b['bbox'][1] / 100) * 100, (b['bbox'][0] + b['bbox'][2]) / 2)
-                )
-                ordered.extend(column_sorted)
-
-        logger.info(f"\n【{group_name} 组 - 最终排序】:")
-        for i, det in enumerate(ordered):
+        blocks = []
+        for det in valid_detections:
             x1, y1, x2, y2 = det['bbox']
-            logger.info(f"  顺序{i + 1}: {det['class_name']}, x={int((x1 + x2) / 2)}, y={int(y1)}")
-        logger.info(f"======== {group_name} 组处理结束 ========\n")
-        return ordered
+            blocks.append({
+                'data': det,
+                'bbox': [x1, y1, x2, y2],
+                'x1': x1, 'y1': y1, 'x2': x2, 'y2': y2,
+                'cx': (x1 + x2) / 2, 'cy': (y1 + y2) / 2,
+                'width': x2 - x1, 'height': y2 - y1,
+                'class_name': det['class_name']
+            })
 
-    def _is_inside_bbox(self, block_bbox, inside_bbox):
-        center_x = (block_bbox[0] + block_bbox[2]) / 2
-        center_y = (block_bbox[1] + block_bbox[3]) / 2
-        return (inside_bbox[0] <= center_x <= inside_bbox[2]) and \
-            (inside_bbox[1] <= center_y <= inside_bbox[3])
+        # 2. 核心：通过 X 轴投影直方图强制分栏
+        lanes = self._split_by_projection(blocks)
 
-    def _format_blocks_no_ocr(self, ordered_blocks):
-        result_blocks = []
-        for idx, block in enumerate(ordered_blocks, 1):
-            result_blocks.append({
+        # 3. 排序：先按泳道(从左到右)，泳道内按高度(从上到下)
+        sorted_full_list = []
+        for lane_blocks in lanes:
+            # 泳道内部按 Y 轴排序
+            lane_blocks.sort(key=lambda b: b['y1'])
+            sorted_full_list.extend(lane_blocks)
+
+        # 4. 过滤：只保留用户需要的 context (text 和 table)
+        context_blocks = [b for b in sorted_full_list if b['class_name'] in ['text', 'table']]
+
+        return self._format_context_output(context_blocks)
+
+    def _split_by_projection(self, blocks):
+        """
+        利用 X 轴投影直方图寻找分栏点，即使有轻微重叠也能切开。
+        """
+        if not blocks: return []
+
+        # 获取页面总宽度范围
+        min_x = min(b['x1'] for b in blocks)
+        max_x = max(b['x2'] for b in blocks)
+        width = int(max_x - min_x) + 1
+
+        # 创建投影数组：记录每个 X 坐标上有多少个 bbox 覆盖
+        projection = np.zeros(width)
+        for b in blocks:
+            # 将每个块在 X 轴上的占用范围标记出来
+            start = int(b['x1'] - min_x)
+            end = int(b['x2'] - min_x)
+            projection[start:end] += 1
+
+        # 寻找“山谷”：即投影最少的地方作为切分点
+        # 我们寻找投影值接近 0 或远低于平均值的连续区域
+        avg_density = np.mean(projection)
+        threshold = max(1, avg_density * self.lane_split_sensitivity)
+
+        # 找到所有低于阈值的点
+        valleys = projection <= threshold
+
+        # 识别连续的“山峰”区域，每个山峰代表一个泳道
+        lanes_blocks = []
+        in_peak = False
+        current_lane_range = [0, 0]
+
+        peaks = []
+        for i, is_valley in enumerate(valleys):
+            if not is_valley and not in_peak:
+                in_peak = True
+                current_lane_range[0] = i
+            elif is_valley and in_peak:
+                in_peak = False
+                current_lane_range[1] = i
+                peaks.append(tuple(current_lane_range))
+        if in_peak:
+            current_lane_range[1] = width
+            peaks.append(tuple(current_lane_range))
+
+        # 根据确定的山峰区间分发块
+        # 逻辑：块的中心点落在哪个区间，就属于哪个泳道
+        lanes = [[] for _ in range(len(peaks))]
+        for b in blocks:
+            rel_cx = b['cx'] - min_x
+            assigned = False
+            for i, (p_start, p_end) in enumerate(peaks):
+                if p_start <= rel_cx <= p_end:
+                    lanes[i].append(b)
+                    assigned = True
+                    break
+            # 如果中心点在缝隙里，分给最近的泳道
+            if not assigned:
+                dist = [min(abs(rel_cx - ps), abs(rel_cx - pe)) for ps, pe in peaks]
+                lanes[np.argmin(dist)].append(b)
+
+        # 过滤空泳道并返回
+        return [l for l in lanes if l]
+
+    def _format_context_output(self, context_blocks):
+        result = []
+        for idx, block in enumerate(context_blocks, 1):
+            d = block['data']
+            result.append({
                 'order': idx,
                 'type': block['class_name'],
                 'bbox': block['bbox'],
-                'page': block.get('page', 1),
-                'cropped_image': block['cropped_image'],
+                'page': d.get('page', 1),
+                'cropped_image': d['cropped_image']
             })
-        return {"all_blocks": result_blocks, "total_blocks": len(result_blocks)}
+        return {"all_blocks": result, "total_blocks": len(result)}
 
 
 class KZSectionToolingService:
@@ -230,6 +305,16 @@ class KZSectionToolingService:
         if self.config["save_intermediate_results"]:
             os.makedirs(self.config['output_dir'], exist_ok=True)
 
+        # 初始化视觉服务配置（矫正+检测）
+        self.vision_config = self.config.get("vision_service", {})
+        if self.vision_config.get("enabled"):
+            preprocess_url = self.vision_config.get("preprocess_url", "未配置")
+            detect_url = self.vision_config.get("detect_url", "未配置")
+            logger.info(f"视觉服务已启用:")
+            logger.info(f"  - 预处理服务: {preprocess_url}")
+            logger.info(f"  - 检测服务: {detect_url}")
+            self._check_vision_service_health()
+
         ocr_config = self.config.get("ocr_service", {})
         self.ocr_client = OCRClient(
             service_url=ocr_config.get("url", "http://localhost:5001"),
@@ -238,6 +323,233 @@ class KZSectionToolingService:
         )
         logger.info(f"OCR客户端初始化，服务地址: {self.ocr_client.service_url}")
         self._check_ocr_service_health()
+
+        # ========== 修改：文本分段初始化 ==========
+        seg_config = self.config.get("text_segmentation", {})
+        self.segmentation_method = seg_config.get("method", "rules")
+
+        logger.info(f"文本分段方法: {self.segmentation_method}")
+
+        # 初始化 VLM 客户端
+        vlm_config = seg_config.get("vlm", {})
+        if self.segmentation_method == "vlm" or vlm_config.get("enabled", False):
+            try:
+                from web.service.tools.vlm_ocr_client import VLMOCRClient
+                self.vlm_ocr_client = VLMOCRClient(
+                    base_url=vlm_config.get("base_url"),
+                    model=vlm_config.get("model"),
+                    max_side=vlm_config.get("max_side", 0),
+                    jpeg_quality=vlm_config.get("jpeg_quality", 95),
+                    timeout=vlm_config.get("timeout", 60),
+                    apply_post_process=vlm_config.get("apply_post_process", True),
+                    save_debug_images=vlm_config.get("save_debug_images",False),
+                )
+                logger.info("✓ VLM OCR客户端已初始化")
+            except Exception as e:
+                logger.error(f"✗ VLM OCR客户端初始化失败: {e}")
+                self.vlm_ocr_client = None
+                if self.segmentation_method == "vlm":
+                    logger.warning("→ VLM不可用，回退到规则分段")
+                    self.segmentation_method = "rules"
+        else:
+            self.vlm_ocr_client = None
+            logger.info("VLM OCR功能已禁用")
+        if self.vlm_ocr_client:
+            self._check_vlm_service_health()
+
+        # 初始化 LLM 分段器（保持原有逻辑）
+        llm_config = seg_config.get("llm", {})
+        if self.segmentation_method == "llm" or llm_config.get("enabled", False):
+            try:
+                from web.service.tools.llm_segmenter import LLMSegmenter
+                self.llm_segmenter = LLMSegmenter(
+                    base_url=llm_config.get("base_url"),
+                    model=llm_config.get("model")
+                )
+                logger.info("✓ LLM分段器已初始化")
+            except Exception as e:
+                logger.error(f"✗ LLM分段器初始化失败: {e}")
+                self.llm_segmenter = None
+                if self.segmentation_method == "llm":
+                    logger.warning("→ LLM不可用，回退到规则分段")
+                    self.segmentation_method = "rules"
+        else:
+            self.llm_segmenter = None
+
+    def _check_vision_service_health(self):
+        """检查视觉服务健康状态（预处理 + 检测）"""
+        preprocess_url = self.vision_config.get("preprocess_url")
+        detect_url = self.vision_config.get("detect_url")
+
+        # 检查预处理服务
+        try:
+            response = requests.get(f"{preprocess_url}/health", timeout=5)
+            if response.status_code == 200:
+                logger.info(f"✓ 预处理服务可用: {preprocess_url}")
+            else:
+                logger.warning(f"⚠️ 预处理服务响应异常: {response.status_code}")
+        except Exception as e:
+            logger.warning(f"⚠️ 无法连接预处理服务: {e}")
+
+        # 检查检测服务（YOLO服务通常没有health端点，只记录地址）
+        logger.info(f"检测服务地址: {detect_url}")
+
+    def _check_vlm_service_health(self):
+        """检查VLM服务健康状态"""
+        vlm_config = self.config.get("text_segmentation", {}).get("vlm", {})
+        base_url = vlm_config.get("base_url", "")
+
+        try:
+            # 尝试获取模型列表来验证服务可用性
+            response = requests.get(f"{base_url}/models", timeout=5)
+            if response.status_code == 200:
+                logger.info(f"✓ VLM服务可用: {base_url}")
+            else:
+                logger.warning(f"⚠️ VLM服务响应异常: {response.status_code}")
+        except Exception as e:
+            logger.warning(f"⚠️ 无法连接VLM服务: {e}")
+
+
+
+    def _call_vision_service(self, image):
+        """
+        调用视觉服务：预处理 + 检测（串联调用）
+
+        流程：
+        1. 原图 → 预缩放（如果太大）
+        2. 调用预处理服务（旋转、倾斜校正、padding）
+        3. 用预处理后的图片调用检测服务
+        4. 返回预处理后的图片 + 检测结果（坐标已对齐）
+        """
+        if not self.vision_config.get("enabled"):
+            return {
+                'success': False,
+                'rectified': False,
+                'rectified_image': image,
+                'original_image': image,
+                'detections': {'xyxy': [], 'conf': [], 'cls': [], 'names': [], 'count': 0},
+                'scale_factor': 1.0,
+                'error': 'vision_service_disabled'
+            }
+
+        try:
+            preprocess_url = self.vision_config.get("preprocess_url")
+            detect_url = self.vision_config.get("detect_url")
+            timeout = self.vision_config.get('timeout', 60)
+            max_size = self.vision_config.get("max_size", 4096)
+
+            original_image = image.copy()
+            original_size = image.size
+
+            # ========== 步骤1：预缩放（避免超大图） ==========
+            scale_factor = 1.0
+            img_to_process = image
+
+            if max(image.size) > max_size:
+                scale_factor = max_size / max(image.size)
+                new_size = (int(image.width * scale_factor), int(image.height * scale_factor))
+                img_to_process = image.resize(new_size, Image.LANCZOS)
+                logger.info(f"图片预缩放: {original_size} → {new_size}, scale={scale_factor:.3f}")
+
+            # ========== 步骤2：调用预处理服务 ==========
+            rectified_image = img_to_process
+            rectify_info = {'rectified': False}
+
+            try:
+                logger.info(f"→ 调用预处理服务: {preprocess_url}/preprocess")
+                buffer = io.BytesIO()
+                img_to_process.save(buffer, format='JPEG', quality=95)
+                buffer.seek(0)
+
+                preprocess_response = requests.post(
+                    f"{preprocess_url}/preprocess",
+                    files={'image': ('image.jpg', buffer, 'image/jpeg')},
+                    data={'device': 'gpu'},
+                    timeout=timeout
+                )
+
+                if preprocess_response.status_code == 200:
+                    preprocessed_bytes = preprocess_response.content
+                    rectified_image = Image.open(io.BytesIO(preprocessed_bytes))
+                    rectify_info = {
+                        'rectified': True,
+                        'original_size': list(img_to_process.size),
+                        'processed_size': list(rectified_image.size),
+                        'size_changed': img_to_process.size != rectified_image.size
+                    }
+                    logger.info(f"✓ 预处理完成: {img_to_process.size} → {rectified_image.size}")
+                else:
+                    logger.warning(f"⚠️ 预处理失败(status={preprocess_response.status_code})，使用原图")
+
+            except Exception as e:
+                logger.warning(f"⚠️ 预处理服务异常，使用原图: {e}")
+
+            # ========== 步骤3：调用检测服务 ==========
+            try:
+                logger.info(f"→ 调用检测服务: {detect_url}/yolo_detect")
+                buffer = io.BytesIO()
+                rectified_image.save(buffer, format='JPEG', quality=95)
+                buffer.seek(0)
+
+                detect_response = requests.post(
+                    f"{detect_url}/yolo_detect",
+                    files={'file': ('image.jpg', buffer, 'image/jpeg')},
+                    timeout=timeout
+                )
+
+                if detect_response.status_code != 200:
+                    logger.error(f"✗ 检测服务失败: HTTP {detect_response.status_code}")
+                    return {
+                        'success': False,
+                        'rectified': rectify_info.get('rectified', False),
+                        'rectified_image': rectified_image,
+                        'original_image': original_image,
+                        'detections': {'xyxy': [], 'conf': [], 'cls': [], 'names': [], 'count': 0},
+                        'scale_factor': scale_factor,
+                        'rectify_info': rectify_info,
+                        'error': f'detect_error_{detect_response.status_code}'
+                    }
+
+                detect_result = detect_response.json()
+                if 'count' not in detect_result:
+                    detect_result['count'] = len(detect_result.get('xyxy', []))
+
+                logger.info(f"✓ 检测完成: 发现 {detect_result['count']} 个目标")
+
+                return {
+                    'success': True,
+                    'rectified': rectify_info.get('rectified', False),
+                    'rectified_image': rectified_image,  # ⚠️ 关键：返回预处理后的图
+                    'original_image': original_image,
+                    'detections': detect_result,  # 坐标基于rectified_image
+                    'scale_factor': scale_factor,
+                    'rectify_info': rectify_info
+                }
+
+            except Exception as e:
+                logger.error(f"✗ 检测服务异常: {e}", exc_info=True)
+                return {
+                    'success': False,
+                    'rectified': rectify_info.get('rectified', False),
+                    'rectified_image': rectified_image,
+                    'original_image': original_image,
+                    'detections': {'xyxy': [], 'conf': [], 'cls': [], 'names': [], 'count': 0},
+                    'scale_factor': scale_factor,
+                    'rectify_info': rectify_info,
+                    'error': str(e)
+                }
+
+        except Exception as e:
+            logger.error(f"✗ 视觉服务调用失败: {e}", exc_info=True)
+            return {
+                'success': False,
+                'rectified': False,
+                'rectified_image': image,
+                'original_image': image,
+                'detections': {'xyxy': [], 'conf': [], 'cls': [], 'names': [], 'count': 0},
+                'scale_factor': 1.0,
+                'error': str(e)
+            }
 
     def _check_ocr_service_health(self):
         try:
@@ -262,24 +574,65 @@ class KZSectionToolingService:
         s = "".join(res).strip().upper()
         return " ".join(s.split())
 
-    def _call_ocr_service(self, pil_img: Image.Image, preserve_case: bool = False):
+    @staticmethod
+    def _clean_ocr_text(text):
+        """清洗OCR文本：只修复行首的序号格式，绝不误伤正文"""
+        if not text: return ""
+
+        # 1. 【安全优化】只修复行首的数字序号
+        # 解释：
+        # ^(\d+)   : 匹配行首的一串数字，并捕获为组1
+        # [。．、] : 匹配错误的标点（句号、全角点、顿号）
+        # \s*      : 匹配可能存在的空格
+        # r'\1.'   : 替换为“原数字 + 半角点”
+        text = re.sub(r'^(\d+)[。．、]\s*', r'\1.', text)
+
+        # 2. 修复 "11" 误识为 "II" 或 "Ⅱ" (已有 startswith 保护，很安全)
+        if text.startswith("II.") or text.startswith("Ⅱ.") or text.startswith("II。") or text.startswith("Ⅱ。"):
+            # 只替换前两个字符
+            text = "11" + text[2:]
+            # 再次确保标点是半角点
+            text = text.replace("。", ".").replace("．", ".")
+
+        # 3. 修复罗马数字 I -> 1 (已有 startswith 保护)
+        if text.startswith("I.") or text.startswith("Ⅰ."):
+            text = "1" + text[1:]  # 只替换第一个字符
+            text = text.replace("。", ".").replace("．", ".")
+
+        return text
+
+    def _call_ocr_service(self, pil_img: Image.Image, preserve_case: bool = False,
+                          return_bbox: bool = False):
         """
         调用OCR服务识别图像
 
         Args:
             pil_img: PIL图像
-            preserve_case: 是否保留大小写（用于编号识别）
+            preserve_case: 是否保留大小写
+            return_bbox: 是否返回坐标
 
         Returns:
-            [(text, confidence), ...] 或 []
+            如果 return_bbox=True: [(text, confidence, bbox), ...]
+            否则: [(text, confidence), ...]
         """
         try:
-            lines = self.ocr_client.ocr_image(
-                pil_img=pil_img,
-                max_long_side=self.config["ocr"].get("max_long_side", 2200),
-                apply_filter=True,
-                preserve_case=preserve_case
-            )
+            if return_bbox:
+                # 使用新方法获取坐标
+                lines = self.ocr_client.ocr_image_with_bbox(
+                    pil_img=pil_img,
+                    max_long_side=self.config["ocr"].get("max_long_side", 2200),
+                    apply_filter=True,
+                    preserve_case=preserve_case
+                )
+            else:
+                # 使用原方法（向后兼容）
+                lines = self.ocr_client.ocr_image(
+                    pil_img=pil_img,
+                    max_long_side=self.config["ocr"].get("max_long_side", 2200),
+                    apply_filter=True,
+                    preserve_case=preserve_case
+                )
+
             if not lines:
                 logger.warning("OCR返回空结果")
             return lines
@@ -356,38 +709,6 @@ class KZSectionToolingService:
             logger.error(f"PDF转换失败: {str(e)}", exc_info=True)
             return []
 
-    def detect_all_components(self, images, session_id):
-        """调用YOLO服务检测所有组件，只返回检测结果，不绘图"""
-        all_detections = []
-        for page_idx, image in enumerate(images, start=1):
-            logger.info(f"处理第 {page_idx}/{len(images)} 页...")
-            try:
-                buf = io.BytesIO()
-                image.save(buf, format='JPEG')
-                buf.seek(0)
-                res = requests.post(yolo_url, files={'file': ('image.jpg', buf, 'image/jpeg')})
-                results = res.json()
-                logger.debug(f"YOLO服务返回结果: {results}")
-
-                if 'cls' in results:
-                    for cls_, conf, xyxy in zip(results['cls'], results['conf'], results['xyxy']):
-                        class_name = self.config["class_names"].get(int(cls_), f"unknown_{int(cls_)}")
-                        if conf < self.config["class_thresholds"].get(class_name,
-                                                                      self.config["conf_threshold"]): continue
-                        x1, y1, x2, y2 = map(int, xyxy)
-                        margin_x = int((x2 - x1) * self.config['margin_ratio'])
-                        margin_y = int((y2 - y1) * self.config['margin_ratio'])
-                        x1, y1 = max(0, x1 - margin_x), max(0, y1 - margin_y)
-                        x2, y2 = min(image.width, x2 + margin_x), min(image.height, y2 + margin_y)
-
-                        detection = {"class_name": class_name, "confidence": conf, "page": page_idx,
-                                     "bbox": [x1, y1, x2, y2], "cropped_image": image.crop((x1, y1, x2, y2))}
-                        all_detections.append(detection)
-                        logger.info(f"第 {page_idx} 页检测到 {class_name}, 置信度: {conf:.4f}")
-            except Exception as e:
-                logger.error(f"处理第 {page_idx} 页时出错: {e}", exc_info=True)
-        return all_detections
-
     def _is_inside_any_box(self, bbox, inside_boxes):
         x1, y1, x2, y2 = bbox
         center_x, center_y = (x1 + x2) / 2, (y1 + y2) / 2
@@ -397,21 +718,102 @@ class KZSectionToolingService:
         return False
 
     def _process_pdf_common(self, pdf_content, session_id, bucket, token):
-        # 在这里加个判断
+        import sys
+        # 每个关键步骤都强制刷新
+        print("=" * 100)
+        print(f"_process_pdf_common 开始, session={session_id}")
+        print("=" * 100)
+        sys.stdout.flush()
+
+        # 判断文件类型
         if pdf_content[:4] == b'%PDF':
-            # PDF流程
             images = self.pdf_to_images(pdf_content, self.config['max_pages'])
         else:
-            # 图片流程
             img = Image.open(io.BytesIO(pdf_content))
             if img.mode != 'RGB':
                 img = img.convert('RGB')
             images = [img]
-        # images = self.pdf_to_images(pdf_content, self.config['max_pages'])
-        if not images: return {"success": False, "message": "PDF转换图像失败"}
 
-        detections = self.detect_all_components(images, session_id)
-        if not detections: return {"success": False, "message": "未检测到任何组件"}
+        if not images:
+            return {"success": False, "message": "PDF转换图像失败"}
+
+        # ========== 修改：使用视觉服务（矫正+检测一次完成）==========
+        all_detections = []
+        processed_images = []  # 保存处理后的图片用于后续可视化和裁剪
+        original_images = []  # 保存原图引用（可选）
+
+        for page_idx, img in enumerate(images, 1):
+            logger.info(f"处理第 {page_idx}/{len(images)} 页, 原图尺寸: {img.size}")
+
+            # 调用视觉服务（矫正+检测）
+            vision_result = self._call_vision_service(img)
+
+            if vision_result['success']:
+                # 使用矫正后的图片（坐标和此图尺寸匹配）
+                processed_img = vision_result['rectified_image']
+                scale_factor = vision_result['scale_factor']
+
+                processed_images.append(processed_img)
+                original_images.append(vision_result['original_image'])
+
+                logger.info(f"第 {page_idx} 页: 处理后尺寸={processed_img.size}, 缩放比例={scale_factor:.3f}")
+
+                # 处理检测结果
+                detections = vision_result['detections']
+                for i in range(len(detections.get('xyxy', []))):
+                    bbox = detections['xyxy'][i]
+                    conf = detections['conf'][i]
+                    class_name = detections['names'][i]
+
+                    # 阈值过滤
+                    threshold = self.config["class_thresholds"].get(class_name, self.config["conf_threshold"])
+                    if conf < threshold:
+                        continue
+
+                    x1, y1, x2, y2 = map(int, bbox)
+
+                    # ✅ 边界检查，防止越界
+                    x1 = max(0, min(x1, processed_img.width - 1))
+                    y1 = max(0, min(y1, processed_img.height - 1))
+                    x2 = max(0, min(x2, processed_img.width))
+                    y2 = max(0, min(y2, processed_img.height))
+
+                    # 跳过无效框
+                    if x2 <= x1 or y2 <= y1:
+                        logger.warning(f"跳过无效bbox: [{x1}, {y1}, {x2}, {y2}]")
+                        continue
+
+                    detection = {
+                        "class_name": class_name,
+                        "confidence": conf,
+                        "page": page_idx,
+                        "bbox": [x1, y1, x2, y2],
+                        "cropped_image": processed_img.crop((x1, y1, x2, y2)),
+                        # ✅ 新增：保存缩放信息，供后续需要原图坐标时使用
+                        "scale_factor": scale_factor,
+                        "original_bbox": [
+                            int(x1 / scale_factor),
+                            int(y1 / scale_factor),
+                            int(x2 / scale_factor),
+                            int(y2 / scale_factor)
+                        ] if scale_factor != 1.0 else [x1, y1, x2, y2]
+                    }
+                    all_detections.append(detection)
+                    logger.info(f"第 {page_idx} 页检测到 {class_name}, 置信度: {conf:.4f}, bbox: {[x1, y1, x2, y2]}")
+            else:
+                # 服务失败，使用原图
+                processed_images.append(img)
+                original_images.append(img)
+                logger.warning(f"第 {page_idx} 页视觉服务调用失败: {vision_result.get('error')}")
+
+        # 更新 images 为处理后的图片
+        images = processed_images
+
+        detections = all_detections
+        if not detections:
+            return {"success": False, "message": "未检测到任何组件"}
+
+        # ========== 后续处理保持不变 ==========
 
         # 1. 识别inside和outside区域
         inside_boxes = [d['bbox'] for d in detections if d['class_name'] == 'inside']
@@ -438,11 +840,15 @@ class KZSectionToolingService:
 
         # 6. 可视化阅读顺序
         page_visualizations = []
-        if self.config.get("visualize_reading_order"):
-            logger.info("配置已开启，准备进行阅读顺序可视化...")
+        vis_opts = self.config.get("visualization_options", {})
+        should_visualize = vis_opts.get("draw_all_detections") or vis_opts.get("draw_reading_order")
+
+        if should_visualize:
+            logger.info("可视化选项已开启，准备生成结果图...")
             for idx, image in enumerate(images, start=1):
-                vis_url = self.visualize_enhanced_reading_order(image, detections, reading_order_result, session_id,
-                                                                idx)
+                vis_url = self.generate_visualization_image(
+                    image, detections, reading_order_result, session_id, idx
+                )
                 if vis_url:
                     page_visualizations.append({
                         "page": idx,
@@ -457,24 +863,59 @@ class KZSectionToolingService:
         return kz_response
 
     def _enhanced_process_detections(self, reading_order_processor, detections):
-        inside_detections = [d for d in detections if d['class_name'] in ['text', 'table'] and not d.get('is_outside')]
-        outside_detections = [d for d in detections if d['class_name'] in ['text', 'table'] and d.get('is_outside')]
+        """
+        [修改版] 按页面分组处理阅读顺序，避免多页坐标混淆
+        """
+        # 初始化结果容器
+        all_inside_blocks = []
+        all_outside_blocks = []
 
-        inside_result = reading_order_processor.process_detections(
-            inside_detections + [d for d in detections if d['class_name'] == 'inside'])
-        for idx, block in enumerate(inside_result['all_blocks'], 1):
-            block['inside_order'] = idx
+        # 1. 获取所有出现的页码并排序
+        page_numbers = sorted(list(set(d['page'] for d in detections)))
 
-        outside_result = reading_order_processor.process_detections(outside_detections)
-        for idx, block in enumerate(outside_result['all_blocks'], 1):
-            block['outside_order'] = idx
-            block['is_outside'] = True
-            block['original_category'] = block['type']
+        for page_num in page_numbers:
+            # 2. 筛选当前页面的检测框
+            page_dets = [d for d in detections if d['page'] == page_num]
 
-        all_blocks = inside_result['all_blocks'] + outside_result['all_blocks']
-        return {'has_inside': bool(inside_result['all_blocks']), 'inside_blocks': inside_result['all_blocks'],
-                'outside_blocks': outside_result['all_blocks'], 'all_blocks': all_blocks,
-                'total_blocks': len(all_blocks)}
+            # 3. 分离 Inside 和 Outside (仅限当前页)
+            inside_detections = [d for d in page_dets if
+                                 d['class_name'] in ['text', 'table'] and not d.get('is_outside')]
+            outside_detections = [d for d in page_dets if d['class_name'] in ['text', 'table'] and d.get('is_outside')]
+            inside_containers = [d for d in page_dets if d['class_name'] == 'inside']
+
+            # 4. 处理 Inside (当前页)
+            # 注意：传入 inside_containers 是为了逻辑完整，虽然 processor 内部可能会过滤掉 inside 类
+            inside_result = reading_order_processor.process_detections(inside_detections + inside_containers)
+
+            # 为处理后的块显式标记 inside_order (基于当前页排序)
+            for idx, block in enumerate(inside_result['all_blocks'], 1):
+                block['inside_order'] = idx
+                # 确保 page 字段存在
+                block['page'] = page_num
+
+            all_inside_blocks.extend(inside_result['all_blocks'])
+
+            # 5. 处理 Outside (当前页)
+            outside_result = reading_order_processor.process_detections(outside_detections)
+
+            for idx, block in enumerate(outside_result['all_blocks'], 1):
+                block['outside_order'] = idx
+                block['is_outside'] = True
+                block['original_category'] = block['type']
+                block['page'] = page_num
+
+            all_outside_blocks.extend(outside_result['all_blocks'])
+
+        # 6. 合并所有页面的结果
+        all_blocks = all_inside_blocks + all_outside_blocks
+
+        return {
+            'has_inside': bool(all_inside_blocks),
+            'inside_blocks': all_inside_blocks,
+            'outside_blocks': all_outside_blocks,
+            'all_blocks': all_blocks,
+            'total_blocks': len(all_blocks)
+        }
 
     def _apply_text_segmentation(self, reading_order_result):
         """应用文字分段并重新编号 - inside和outside独立编号"""
@@ -557,7 +998,8 @@ class KZSectionToolingService:
         return expanded_blocks
 
     def _split_text_block_by_numbering(self, block):
-        """按编号模式拆分文本块"""
+        """按编号模式拆分文本块 - 配置化分段（支持VLM）"""
+
         if 'cropped_image' not in block:
             logger.debug("文本块缺少cropped_image，跳过分段")
             block['ocr_text'] = ''
@@ -565,115 +1007,430 @@ class KZSectionToolingService:
             return [block]
 
         try:
-            # 获取OCR结果
-            ocr_result = self._call_ocr_service(block['cropped_image'], preserve_case=True)
+            logger.info(f"========== 文本块分段开始 ==========")
+            logger.info(f"分段方法: {self.segmentation_method}")
 
-            if not ocr_result:
-                logger.warning("OCR返回空结果，无法分段")
-                block['ocr_text'] = ''
-                block['is_split'] = False
-                return [block]
-
-            # ========== 关键调试信息 ==========
-            logger.info(f"========== 文本块OCR分段诊断 ==========")
-            logger.info(f"OCR返回行数: {len(ocr_result)}")
-            logger.info(f"OCR返回内容类型: {type(ocr_result)}")
-
-            for idx, item in enumerate(ocr_result[:10], 1):  # 只显示前10行
-                logger.info(f"行{idx}: {item}")
-
-            if len(ocr_result) > 10:
-                logger.info(f"... 还有 {len(ocr_result) - 10} 行")
-            # ====================================
-
-            # 定义编号模式
-            numbering_patterns = [
-                r'^\d+[\.\。]',  # 1. 或 1。
-                r'^\d+[、,，]',  # 1、2、3、
-                r'^\(\d+\)',  # (1) (2) (3)
-                r'^\d+\)',  # 1) 2) 3)
-                r'^\[\d+\]',  # [1] [2] [3]
-                r'^[一二三四五六七八九十]+[、\.]',
-                r'^第[一二三四五六七八九十\d]+[条章节款项]',
-                r'^[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]',
-                r'^[A-Za-z][\.\。]',  # 添加中文句号
-                r'^[A-Za-z][、,，]',
-                r'^[A-Za-z]\)',
-                r'^\([A-Za-z]\)',
-                r'^[IVXivx]+[\.\。]',
-            ]
-
-            compiled_patterns = [re.compile(p) for p in numbering_patterns]
-
-            # 分段处理
-            segments = []
-            current_segment = []
-
-            for line_text, confidence in ocr_result:
-                line_stripped = line_text.strip()
-
-                # ========== 关键调试：检查每行是否匹配 ==========
-                matched_pattern = None
-                for pattern in compiled_patterns:
-                    if pattern.match(line_stripped):
-                        matched_pattern = pattern.pattern
-                        break
-
-                if matched_pattern:
-                    logger.info(f"✓ 匹配到编号: '{line_stripped[:50]}' (模式: {matched_pattern})")
-
-                    if current_segment:
-                        logger.info(f"  → 保存上一段落（{len(current_segment)}行）")
-                        segments.append(current_segment)
-
-                    current_segment = [(line_text, confidence)]
-                else:
-                    logger.debug(f"✗ 未匹配编号: '{line_stripped[:50]}'")
-                    current_segment.append((line_text, confidence))
-                # =============================================
-
-            # 保存最后一个段落
-            if current_segment:
-                segments.append(current_segment)
-
-            # 结果统计
-            logger.info(f"========== 分段结果 ==========")
-            logger.info(f"检测到段落数: {len(segments)}")
-
-            if len(segments) <= 1:
-                logger.warning(f"⚠️ 未检测到多段编号，保持单段")
-                full_text = '\n'.join([text for text, _ in ocr_result])
-                block['ocr_text'] = full_text
-                block['is_split'] = False
-                return [block]
-
-            # 显示每个段落的信息
-            for idx, seg in enumerate(segments, 1):
-                first_line = seg[0][0] if seg else ""
-                logger.info(f"段落{idx}: '{first_line[:50]}...' (共{len(seg)}行)")
-
-            # 构建分段块
-            split_blocks = []
-            for segment_idx, segment_lines in enumerate(segments, 1):
-                new_block = block.copy()
-                segment_text = '\n'.join([text for text, _ in segment_lines])
-
-                new_block.update({
-                    'ocr_text': segment_text,
-                    'segment_index': segment_idx,
-                    'is_split': True,
-                    'total_segments': len(segments),
-                    'original_bbox': block['bbox']
-                })
-                split_blocks.append(new_block)
-
-            return split_blocks
+            # ========== 根据配置选择分段方法 ==========
+            if self.segmentation_method == "disabled":
+                return self._no_segmentation(block)
+            elif self.segmentation_method == "vlm":
+                return self._vlm_segmentation(block)  # 新增
+            elif self.segmentation_method == "llm":
+                return self._llm_segmentation(block)
+            else:  # "rules" 或其他默认都用规则
+                return self._rule_segmentation(block)
 
         except Exception as e:
             logger.error(f"文本块拆分失败: {e}", exc_info=True)
             block['ocr_text'] = ''
             block['is_split'] = False
             return [block]
+
+    def _no_segmentation(self, block):
+        """不分段，直接返回原文"""
+        ocr_result = self._call_ocr_service(
+            block['cropped_image'],
+            preserve_case=True,
+            return_bbox=False
+        )
+
+        full_text = '\n'.join([text for text, _ in ocr_result]) if ocr_result else ''
+        block['ocr_text'] = full_text
+        block['is_split'] = False
+        block['segmentation_method'] = 'none'
+        logger.info("→ 分段已禁用")
+        return [block]
+
+    def _llm_segmentation(self, block):
+        """LLM分段"""
+
+        if not self.llm_segmenter:
+            logger.warning("LLM分段器未初始化，回退到规则分段")
+            return self._rule_segmentation(block)
+
+        # 获取OCR结果（带坐标）
+        seg_config = self.config.get("text_segmentation", {})
+        llm_config = seg_config.get("llm", {})
+        use_coords = llm_config.get("use_coordinates", True)
+
+        ocr_result = self._call_ocr_service(
+            block['cropped_image'],
+            preserve_case=True,
+            return_bbox=use_coords
+        )
+
+        if not ocr_result:
+            block['ocr_text'] = ''
+            block['is_split'] = False
+            return [block]
+
+        logger.info(f"OCR返回: {len(ocr_result)}行，使用坐标={use_coords}")
+
+        try:
+            logger.info("→ 使用LLM进行语义分段...")
+            segmented_text = self.llm_segmenter.split_with_coords(ocr_result)
+            segments = [s.strip() for s in segmented_text.split('\n\n') if s.strip()]
+
+            logger.info(f"✓ LLM分段完成: {len(ocr_result)}行 → {len(segments)}段")
+
+            if len(segments) <= 1:
+                block['ocr_text'] = segments[0] if segments else segmented_text
+                block['is_split'] = False
+                block['segmentation_method'] = 'llm'
+                return [block]
+            else:
+                return self._build_split_blocks_from_text(block, segments, 'llm')
+
+        except Exception as e:
+            logger.error(f"✗ LLM分段失败: {e}")
+
+            if llm_config.get("fallback_to_rules", True):
+                logger.info("→ 回退到规则分段...")
+                return self._rule_segmentation(block)
+            else:
+                full_text = '\n'.join([item[0] for item in ocr_result])
+                block['ocr_text'] = full_text
+                block['is_split'] = False
+                return [block]
+
+    def _rule_segmentation(self, block):
+        """规则分段：优先序号，其次行间距"""
+        # 1. 获取带坐标的OCR结果 (preserve_case=True 保留格式)
+        ocr_result = self.ocr_client.ocr_image_with_bbox(
+            block['cropped_image'],
+            max_long_side=self.config["ocr"].get("max_long_side", 2200),
+            apply_filter=True,
+            preserve_case=True
+        )
+
+        if not ocr_result:
+            block['ocr_text'] = ''
+            block['is_split'] = False
+            return [block]
+
+        logger.info(f"OCR返回: {len(ocr_result)}行 (含坐标)")
+
+        # [关键修改]：在分段前，先清洗每一行的文本！
+        # ocr_result 结构是 [(text, conf, bbox), ...]
+        cleaned_ocr_result = []
+        for item in ocr_result:
+            original_text = item[0]
+            # 调用清洗函数
+            cleaned_text = self._clean_ocr_text(original_text)
+
+            # 重新组装 (text, conf, bbox)，保留原始坐标和置信度
+            # 注意：这里我们替换了 text，这会直接影响后续的正则匹配和最终输出
+            new_item = (cleaned_text, item[1], item[2] if len(item) > 2 else None)
+            cleaned_ocr_result.append(new_item)
+
+            if original_text != cleaned_text:
+                logger.info(f"清洗文本: '{original_text[:20]}...' -> '{cleaned_text[:20]}...'")
+
+        # 使用清洗后的结果继续
+        ocr_result = cleaned_ocr_result
+
+        # 2. 策略一：序号正则分段
+        segments = self._apply_numbering_rules(ocr_result)
+        method_used = 'rules_regex'
+
+        # 3. 策略二：行间距兜底 (如果正则没分出来且行数>1)
+        if len(segments) <= 1 and len(ocr_result) > 1:
+            logger.info("→ 正则未发现分段，尝试基于【行间距】分析...")
+            coord_segments = self._apply_coordinate_rules(ocr_result)
+
+            if len(coord_segments) > 1:
+                segments = coord_segments
+                method_used = 'rules_layout'
+                logger.info(f"✓ 行间距分析生效: 拆分为 {len(segments)} 段")
+
+        # 4. 构建结果
+        if len(segments) <= 1:
+            # 这里的 item[0] 写法是安全的
+            full_text = '\n'.join([item[0] for item in ocr_result])
+            block['ocr_text'] = full_text
+            block['is_split'] = False
+            block['segmentation_method'] = method_used
+            return [block]
+        else:
+            # 调用修复后的构建函数
+            return self._build_split_blocks_from_segments(block, segments, method_used)
+
+    def _validate_and_refine_vlm_segments(self, segments):
+        """
+        对VLM分段结果应用规则验证和修正
+        检查每个段落内部是否还包含多个顶级序号，如果有则进一步拆分
+
+        Args:
+            segments: VLM返回的文本段落列表
+
+        Returns:
+            修正后的段落列表
+        """
+        refined_segments = []
+        modified_count = 0
+
+        for seg_idx, segment in enumerate(segments, 1):
+            # 将段落按行分割
+            lines = segment.strip().splitlines()
+
+            # 转换为类似OCR结果的格式（没有坐标，只有文本）
+            # 格式：[(text, confidence, bbox), ...]
+            pseudo_ocr_lines = [(line.strip(), 1.0, None) for line in lines if line.strip()]
+
+            if not pseudo_ocr_lines:
+                continue
+
+            # 应用编号规则分段（重用现有逻辑）
+            sub_segments = self._apply_numbering_rules(pseudo_ocr_lines)
+
+            if len(sub_segments) > 1:
+                # 发现内部还有多个顶级序号段落，需要拆分
+                logger.info(f"  段落{seg_idx}内发现{len(sub_segments)}个子段，拆分中...")
+                modified_count += 1
+
+                for sub_seg_lines in sub_segments:
+                    # 重新组装成文本
+                    sub_text = '\n'.join([item[0] for item in sub_seg_lines])
+                    refined_segments.append(sub_text)
+            else:
+                # 没有需要拆分的，保持原样
+                refined_segments.append(segment)
+
+        if modified_count > 0:
+            logger.info(f"✓ 规则修正：{len(segments)}段 → {len(refined_segments)}段 (修正了{modified_count}个段落)")
+
+        return refined_segments
+
+    def _vlm_segmentation(self, block):
+        """VLM分段：使用视觉语言模型直接进行OCR和分段"""
+
+        if not self.vlm_ocr_client:
+            logger.warning("VLM客户端未初始化，回退到规则分段")
+            return self._rule_segmentation(block)
+
+        seg_config = self.config.get("text_segmentation", {})
+        vlm_config = seg_config.get("vlm", {})
+
+        try:
+            logger.info("→ 使用VLM进行OCR和分段...")
+
+            # ========== 步骤1：调用VLM获取初步分段 ==========
+            segments = self.vlm_ocr_client.ocr_image_to_segments(block['cropped_image'])
+
+            if not segments:
+                logger.warning("VLM返回空结果")
+                if vlm_config.get("fallback_to_rules", True):
+                    logger.info("→ 回退到规则分段...")
+                    return self._rule_segmentation(block)
+                else:
+                    block['ocr_text'] = ''
+                    block['is_split'] = False
+                    return [block]
+
+            logger.info(f"✓ VLM分段完成: {len(segments)}个段落")
+
+            # ========== 步骤2：应用规则验证和修正（不调用大模型！）==========
+            if vlm_config.get("apply_post_process", True):
+                logger.info("→ 对VLM结果应用后处理规则...")
+                segments = self._validate_and_refine_vlm_segments(segments)
+
+            # ========== 步骤3：构建最终结果 ==========
+            if len(segments) <= 1:
+                block['ocr_text'] = segments[0] if segments else ''
+                block['is_split'] = False
+                block['segmentation_method'] = 'vlm'
+                return [block]
+            else:
+                return self._build_split_blocks_from_text(block, segments, 'vlm')
+
+        except Exception as e:
+            logger.error(f"✗ VLM分段失败: {e}", exc_info=True)
+
+            if vlm_config.get("fallback_to_rules", True):
+                logger.info("→ 回退到规则分段...")
+                return self._rule_segmentation(block)
+            else:
+                block['ocr_text'] = ''
+                block['is_split'] = False
+                return [block]
+
+    def _post_process_segment(self, text):
+        """
+        对单个分段应用后处理规则（兜底）
+
+        主要处理：
+        1. 序号格式修复（1。 → 1.）
+        2. 罗马数字修复（II. → 11.）
+        3. 全角/半角统一
+        """
+        if not text:
+            return text
+
+        lines = text.split('\n')
+        processed_lines = []
+
+        for line in lines:
+            # 应用已有的清洗规则
+            cleaned = self._clean_ocr_text(line)
+            processed_lines.append(cleaned)
+
+        return '\n'.join(processed_lines)
+
+    def _apply_coordinate_rules(self, ocr_lines):
+        """基于行间距进行分段"""
+        if not ocr_lines or len(ocr_lines) < 2:
+            return [ocr_lines]
+
+        # 过滤无效数据并排序
+        valid_lines = [line for line in ocr_lines if line[2]]
+        if not valid_lines: return [ocr_lines]
+        sorted_lines = sorted(valid_lines, key=lambda x: x[2][0][1])
+
+        # 计算平均行高
+        heights = [abs(line[2][3][1] - line[2][0][1]) for line in sorted_lines]
+        if not heights: return [ocr_lines]
+        avg_height = sum(heights) / len(heights)
+
+        # 阈值：间距 > 0.8倍行高
+        split_threshold = avg_height * 0.8
+
+        segments = []
+        current_segment = [sorted_lines[0]]
+
+        for i in range(1, len(sorted_lines)):
+            prev = sorted_lines[i - 1]
+            curr = sorted_lines[i]
+            # 计算间距: 当前行顶 - 上一行底
+            prev_bottom = (prev[2][3][1] + prev[2][2][1]) / 2
+            curr_top = (curr[2][0][1] + curr[2][1][1]) / 2
+            gap = curr_top - prev_bottom
+
+            if gap > split_threshold:
+                segments.append(current_segment)
+                current_segment = []
+
+            current_segment.append(curr)
+
+        if current_segment:
+            segments.append(current_segment)
+        return segments
+
+    def _apply_numbering_rules(self, text_lines):
+        """应用编号规则进行分段（全能版：支持符号、字母、空格分隔）"""
+
+        exclude_sub = self.config.get("text_segmentation", {}).get("rules", {}).get("exclude_sub_levels", True)
+        numbering_patterns = []
+
+        # ==================== 1. 字母/特殊符号类 ====================
+
+        # A. 字母 + 数字 + 标点 (解决 B1. / A-1. 问题)
+        # 匹配: B1., A-1.
+        numbering_patterns.append(r'^[A-Z]\s*[-]?\s*\d+\s*[\.．、]')
+
+        # B. 特殊符号 + 数字 (解决 ◎ 6. / ● 7. 问题)
+        # 匹配: ◎6., ● 7.
+        numbering_patterns.append(r'^[◎●○•]\s*\d+\s*[\.．、]')
+
+        # ==================== 2. 数字 + 空格类 (新增) ====================
+
+        # C. 【新增】数字 + 空格 + 大写字母/中文 (解决 "1 Quantity" 问题)
+        # 解释：
+        # ^\d+   : 行首数字
+        # \s+    : 必须有空格
+        # (?=...) : 正向预查，要求空格后面紧跟的是 [A-Z] 或 [中文]
+        # 作用：能匹配 "1 Quantity"，但会跳过 "50 mm" (小写m开头)
+        if exclude_sub:
+            # 如果排除子级，只匹配纯整数 (1 Quantity)
+            numbering_patterns.append(r'^\d+\s+(?=[A-Z\u4e00-\u9fa5])')
+        else:
+            # 如果包含子级，匹配小数 (2.1 Measure)
+            numbering_patterns.append(r'^\d+(?:[\.．]\d+)?\s+(?=[A-Z\u4e00-\u9fa5])')
+
+        # D. 【新增】孤立数字 (解决 OCR 把 "2" 和 "Measure" 拆成两行的情况)
+        # 匹配: 这一行只有一个数字 "2"
+        numbering_patterns.append(r'^\d+$')
+
+        # ==================== 3. 常规标点类 ====================
+
+        # E. 标准数字 + 标点 (1. / 1、)
+        if exclude_sub:
+            # 排除 1.1 (后面不能紧跟数字)
+            numbering_patterns.append(r'^(?:\[[A-Za-z0-9]+\]\s*)?\d+\s*[\.．、]\s*(?!\d)')
+        else:
+            numbering_patterns.append(r'^(?:\[[A-Za-z0-9]+\]\s*)?\d+\s*[\.．、]')
+
+        # F. 中文数字 (一、 / 第一条)
+        numbering_patterns.append(r'^[一二三四五六七八九十]+\s*[、\.．]')
+        numbering_patterns.append(r'^第[一二三四五六七八九十\d]+[条章节]')
+
+        # G. 带圈数字 (①)
+        numbering_patterns.append(r'^[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳]')
+
+        compiled_patterns = [re.compile(p) for p in numbering_patterns]
+
+        segments = []
+        current_segment = []
+
+        for item in text_lines:
+            line_text = item[0]
+            line_stripped = line_text.strip()
+
+            matched = False
+            for p in compiled_patterns:
+                if p.match(line_stripped):
+                    matched = True
+                    break
+
+            if matched:
+                logger.debug(f"✓ 匹配分段序号: '{line_stripped[:15]}...'")
+                if current_segment:
+                    segments.append(current_segment)
+                current_segment = [item]
+            else:
+                current_segment.append(item)
+
+        if current_segment:
+            segments.append(current_segment)
+
+        return segments
+
+    def _build_split_blocks_from_segments(self, block, segments, method):
+        """从segments构建split_blocks"""
+        split_blocks = []
+        for seg_idx, segment_lines in enumerate(segments, 1):
+            segment_text = '\n'.join([str(item[0]) for item in segment_lines])
+
+            new_block = block.copy()
+            new_block.update({
+                'ocr_text': segment_text,
+                'segment_index': seg_idx,
+                'is_split': True,
+                'total_segments': len(segments),
+                'original_bbox': block['bbox'],
+                'segmentation_method': method
+            })
+            split_blocks.append(new_block)
+        return split_blocks
+
+
+    def _build_split_blocks_from_text(self, block, text_segments, method):
+        split_blocks = []
+        for seg_idx, segment_text in enumerate(text_segments, 1):
+            # 只拷贝需要的字段，避免深拷贝大图像
+            new_block = {
+                'type': block.get('type', 'text'),
+                'bbox': block['bbox'].copy() if isinstance(block.get('bbox'), list) else block.get('bbox'),
+                'page': block.get('page', 1),
+                'cropped_image': block.get('cropped_image'),  # 共享引用没问题
+                'ocr_text': segment_text,
+                'segment_index': seg_idx,
+                'is_split': True,
+                'total_segments': len(text_segments),
+                'original_bbox': block['bbox'],
+                'segmentation_method': method
+            }
+            split_blocks.append(new_block)
+        return split_blocks
 
     def _group_images_with_reading_order(self, detections, reading_order_result):
         """按阅读顺序分组图像 - 支持所有检测类型（优化版）"""
@@ -701,51 +1458,54 @@ class KZSectionToolingService:
 
             cropped_image = det['cropped_image']
             bbox_key = tuple(det['bbox'])
+            # 【新增】获取页码
+            page_num = det.get('page', 1)
             downstream_category = self.config["category_map"].get(class_name, class_name)
 
-            # 处理有阅读顺序的text和table
             if class_name in ['text', 'table'] and bbox_key in blocks_by_bbox:
                 matched_blocks = blocks_by_bbox[bbox_key]
                 final_order = matched_blocks[0].get('final_order', 0)
                 order_display = matched_blocks[0].get('order_display', str(final_order))
 
                 if det.get('is_outside'):
-                    # outside区域
                     segment_info = self._build_segment_info(matched_blocks)
                     segment_info['original_category'] = det.get('original_category', class_name)
-                    grouped_images['outside'].append((cropped_image, final_order, segment_info, order_display))
+                    # 【修改】元组增加 page_num (倒数第二个位置)
+                    grouped_images['outside'].append(
+                        (cropped_image, final_order, segment_info, order_display, page_num))
                 else:
-                    # inside区域
                     if class_name == 'text':
                         segment_info = self._build_segment_info(matched_blocks)
-                        grouped_images['text'].append((cropped_image, final_order, segment_info, order_display))
+                        # 【修改】元组增加 page_num
+                        grouped_images['text'].append(
+                            (cropped_image, final_order, segment_info, order_display, page_num))
                     elif class_name == 'table':
-                        grouped_images['table'].append((cropped_image, final_order, order_display))
+                        # 【修改】元组增加 page_num
+                        grouped_images['table'].append((cropped_image, final_order, order_display, page_num))
 
-            # 处理没有阅读顺序的类型
             elif class_name in ['text', 'table']:
-                # text/table未匹配到阅读顺序（罕见）
                 if downstream_category in grouped_images:
                     grouped_images[downstream_category].append(cropped_image)
-                    logger.warning(f"发现未匹配阅读顺序的{class_name}，直接加入")
 
-            # 处理其他类型（poumian, gongzhuang等）
             else:
                 if downstream_category in grouped_images:
                     grouped_images[downstream_category].append(cropped_image)
-                    logger.debug(f"添加{class_name}到{downstream_category}类别")
 
-        # 对需要排序的类别进行排序
+                # 【修改】排序逻辑：先按 page (index 4/3) 排序，再按 order (index 1) 排序
         for category in ['text', 'table', 'outside']:
             if grouped_images[category]:
-                grouped_images[category].sort(key=lambda x: x[1] if isinstance(x, tuple) and len(x) > 1 else 0)
-                logger.info(f"{category}类别完成: {len(grouped_images[category])}个图像")
+                # 这里的逻辑稍微复杂，因为 table 和 text 的元组长度不一样
+                # Text/Outside tuple: (img, order, info, display, page) -> page是下标4
+                # Table tuple:        (img, order, display, page)       -> page是下标3
 
-                # 输出排序信息（简化）
-                for item in grouped_images[category]:
-                    order_display = item[3] if isinstance(item, tuple) and len(item) > 3 else \
-                        (item[2] if isinstance(item, tuple) and len(item) > 2 else "未知顺序")
-                    logger.debug(f"  {order_display}")
+                def sort_key(item):
+                    if not isinstance(item, tuple): return (0, 0)
+                    # 动态获取 page 位置：它是元组的最后一个元素
+                    page = item[-1]
+                    order = item[1]
+                    return (page, order)
+
+                grouped_images[category].sort(key=sort_key)
 
         # 统计其他类别
         other_categories = ['poumian', 'gongzhuang', 'hengpou', 'kezi', 'keziw',
@@ -757,7 +1517,6 @@ class KZSectionToolingService:
 
         return grouped_images
 
-    from typing import List, Dict, Tuple, Optional, Any
     def _build_segment_info(self, blocks):
         """
         构建分段信息
@@ -788,9 +1547,11 @@ class KZSectionToolingService:
 
         return segment_info
 
-    def visualize_enhanced_reading_order(self, image, detections, reading_order_result, session_id, page_idx=1):
-        """可视化完整结果 - 绘图全部通过服务完成，返回可视化图像的DMC URL"""
-        from PIL import ImageDraw, ImageFont
+    def generate_visualization_image(self, image, detections, reading_order_result, session_id, page_idx=1):
+        """
+        可视化完整结果 (优化版：纯本地绘制，支持半透明填充和自适应大小)
+        """
+        from PIL import ImageDraw, ImageFont, ImageColor
 
         vis_options = self.config.get("visualization_options", {})
         draw_all = vis_options.get("draw_all_detections", True)
@@ -799,95 +1560,167 @@ class KZSectionToolingService:
         if not (draw_all or draw_order):
             return None
 
-        # 1. 远程绘制所有检测框
+        # 1. 准备画布
+        vis_image = image.convert("RGBA")
+        overlay = Image.new("RGBA", vis_image.size, (255, 255, 255, 0))
+        draw = ImageDraw.Draw(overlay)
+
+        # 2. 动态计算视觉参数
+        img_w, img_h = vis_image.size
+        min_dim = min(img_w, img_h)
+        scale_ratio = max(1, min_dim / 2000)
+
+        line_width = int(5 * scale_ratio)
+        font_size = int(40 * scale_ratio)
+
+        try:
+            font = ImageFont.truetype(self.config["font_path"], font_size)
+        except:
+            font = ImageFont.load_default()
+
+        # 3. 绘制所有检测框 (原始检测结果)
         if draw_all:
-            logger.info(f"Page {page_idx}: 通过服务绘制检测框...")
+            # 【这里逻辑是正确的，已经筛选了 page_idx】
             page_detections = [det for det in detections if det.get('page', 1) == page_idx]
-            draw_data = [{'bbox': d['bbox'], 'label': d['class_name']} for d in page_detections]
-            vis_image = self.ocr_client.draw_detections(image, draw_data)
+            for det in page_detections:
+                cls_name = det['class_name']
+                if cls_name in ['inside', 'text', 'table']:
+                    continue
 
-            if not vis_image:
-                logger.error("远程绘图失败，使用原始图像")
-                vis_image = image.copy()
-        else:
-            vis_image = image.copy()
+                color = self.config['box_colors'].get(cls_name, '#00FF00')
+                self._draw_box_with_label(
+                    draw, det['bbox'], cls_name, color,
+                    font, line_width, fill_opacity=30
+                )
 
-        # 2. 本地绘制阅读顺序标签
+        # 4. 绘制阅读顺序 (Text/Table)
         if draw_order:
-            logger.info(f"Page {page_idx}: 绘制阅读顺序标签...")
-            draw = ImageDraw.Draw(vis_image)
-            try:
-                label_font = ImageFont.truetype(self.config["font_path"], 40)
-            except IOError:
-                logger.warning("字体文件不存在，使用默认字体")
-                label_font = ImageFont.load_default()
-
             color_schemes = vis_options.get("color_schemes", {})
 
-            for group, prefix in [('inside_blocks', 'IN'), ('outside_blocks', 'OUT')]:
-                blocks_by_bbox = self._merge_split_blocks(reading_order_result.get(group, []))
-                for _, blocks in blocks_by_bbox.items():
-                    self._draw_reading_order_label(draw, blocks, color_schemes.get(group.split('_')[0], {}),
-                                                   label_font, prefix)
+            groups = [
+                ('inside_blocks', 'IN', color_schemes.get('inside', {})),
+                ('outside_blocks', 'OUT', color_schemes.get('outside', {}))
+            ]
 
-        # 3. 上传到DMC或保存并返回URL
+            for group_key, prefix, scheme in groups:
+                blocks = reading_order_result.get(group_key, [])
+                if not blocks: continue
+
+                # =========== [关键修改开始] ===========
+                # 过滤掉非当前页面的块！
+                # 只有属于当前 page_idx 的块才参与合并与绘制
+                current_page_blocks = [b for b in blocks if b.get('page', 1) == page_idx]
+
+                if not current_page_blocks:
+                    continue
+
+                # 合并分段块 (只合并当前页的)
+                merged_blocks = self._merge_split_blocks(current_page_blocks)
+                # =========== [关键修改结束] ===========
+
+                for bbox_tuple, block_list in merged_blocks.items():
+                    first_block = block_list[0]
+                    b_type = first_block['type']
+
+                    # 确定颜色
+                    color = scheme.get(b_type, '#FFFF00')
+                    if b_type == 'table': color = '#008000'
+
+                    # 确定标签文本
+                    label_text = first_block.get('order_display', '')
+                    if not label_text:
+                        order_key = 'inside_order' if prefix == 'IN' else 'outside_order'
+                        idx = first_block.get(order_key, '?')
+                        label_text = f"{prefix}-{idx}"
+
+                    self._draw_box_with_label(
+                        draw, bbox_tuple, label_text, color,
+                        font, line_width, fill_opacity=60
+                    )
+
+        # 5. 合并图层
+        vis_image = Image.alpha_composite(vis_image, overlay)
+        vis_image = vis_image.convert("RGB")
+
+        # 6. 保存结果
         try:
-            # 保存到临时文件
-            temp_filename = f"vis_{session_id}_page{page_idx}.png"
+            temp_filename = f"vis_{session_id}_page{page_idx}.jpg"
             temp_path = os.path.join(self.config.get('output_dir', 'temp/results'), temp_filename)
             os.makedirs(os.path.dirname(temp_path), exist_ok=True)
-            vis_image.save(temp_path)
-
-            # TODO: 这里应该上传到DMC并返回URL
-            # 目前返回本地路径
-            logger.info(f"可视化图像已保存: {temp_path}")
+            vis_image.save(temp_path, quality=85)
+            logger.info(f"可视化图像已本地生成: {temp_path}")
             return temp_path
-
         except Exception as e:
             logger.error(f"保存可视化图像失败: {e}")
             return None
 
-    def _draw_reading_order_label(self, draw, blocks, color_scheme, font, prefix):
-        """绘制阅读顺序标签 - 修正方法名和实现"""
-        first_block = blocks[0]
-        bbox = first_block.get('original_bbox', first_block['bbox'])
-        order_display = first_block.get('order_display', '')
+    def _draw_box_with_label(self, draw, bbox, text, color_hex, font, width, fill_opacity=40):
+        """
+        绘制带标签的半透明框 (增强版：自适应文字颜色 + 智能防出界)
+        """
+        from PIL import ImageColor
 
-        # 如果没有order_display，使用传统方式
-        if not order_display:
-            order = first_block.get('inside_order' if prefix == 'IN' else 'outside_order', 0)
-            text = f"{prefix}-{order} [{len(blocks)}段]" if len(blocks) > 1 and first_block.get(
-                'is_split') else f"{prefix}-{order}"
-        else:
-            text = order_display
-
+        # 1. 坐标与尺寸
         x1, y1, x2, y2 = map(int, bbox)
-        color = color_scheme.get(first_block['type'], '#FFFF00')
-
-        # 绘制边框
-        draw.rectangle([x1, y1, x2, y2], outline=color, width=8)
-
-        # 绘制标签
         try:
-            bbox_text = draw.textbbox((0, 0), text, font=font)
-        except:
-            bbox_text = (0, 0, 150, 40)
-
-        text_width, text_height = bbox_text[2] - bbox_text[0], bbox_text[3] - bbox_text[1]
-        padding = 10
-
-        try:
-            image_width, _ = draw.im.size
+            img_w, img_h = draw.im.size
         except AttributeError:
-            image_width, _ = draw.im.getbbox()[2:]
+            img_w, img_h = draw.im.getbbox()[2:]
 
-        bg_x1 = max(0, x1 - 5)
-        bg_y1 = max(0, y1 - text_height - padding * 2 - 5)
-        bg_x2 = min(image_width, bg_x1 + text_width + padding * 2)
-        bg_y2 = y1 - 5
+        # 2. 颜色处理
+        try:
+            rgb = ImageColor.getrgb(color_hex)
+        except:
+            rgb = (255, 0, 0)  # 默认红
 
-        draw.rectangle([bg_x1, bg_y1, bg_x2, bg_y2], fill=color)
-        draw.text((bg_x1 + padding, bg_y1 + padding), text, fill='#FFFFFF', font=font)
+        # 计算亮度 (YIQ公式)，决定文字是用黑还是白
+        # 亮度 > 128 则背景偏亮，字用黑色；否则字用白色
+        brightness = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000
+        text_color = (0, 0, 0, 255) if brightness > 128 else (255, 255, 255, 255)
+
+        fill_color = (*rgb, fill_opacity)  # 半透明填充
+        outline_color = (*rgb, 255)  # 实线边框
+
+        # 3. 绘制矩形（带填充）
+        draw.rectangle([x1, y1, x2, y2], outline=outline_color, fill=fill_color, width=width)
+
+        # 4. 绘制标签
+        if text:
+            text_str = str(text)
+            # 计算文字大小
+            left, top, right, bottom = draw.textbbox((0, 0), text_str, font=font)
+            text_w = right - left
+            text_h = bottom - top
+            padding = int(width * 1.5)  # 内边距稍微大一点，好看
+
+            # --- 智能计算标签位置 ---
+            # 默认：放在框的左上角上方
+            bg_x1 = x1
+            bg_y1 = y1 - text_h - padding * 2
+
+            # 检查上边界：如果上方空间不够，画在框内部
+            if bg_y1 < 0:
+                bg_y1 = y1
+
+            # 检查右边界：如果标签太长超出了右边，让它向左移，靠右对齐
+            bg_x2 = bg_x1 + text_w + padding * 2
+            if bg_x2 > img_w:
+                shift = bg_x2 - img_w
+                bg_x1 -= shift
+                bg_x2 -= shift
+
+            # 检查左边界：如果向左移过头了，强制靠左 (虽然极少发生)
+            if bg_x1 < 0:
+                bg_x1 = 0
+                bg_x2 = text_w + padding * 2
+
+            bg_y2 = bg_y1 + text_h + padding * 2
+
+            # 绘制标签背景（实心）
+            draw.rectangle([bg_x1, bg_y1, bg_x2, bg_y2], fill=outline_color)
+
+            # 绘制文字（使用计算好的反差色）
+            draw.text((bg_x1 + padding, bg_y1 + padding), text_str, fill=text_color, font=font)
 
     def _merge_split_blocks(self, blocks):
         blocks_by_bbox = {}
@@ -896,7 +1729,6 @@ class KZSectionToolingService:
             if bbox not in blocks_by_bbox: blocks_by_bbox[bbox] = []
             blocks_by_bbox[bbox].append(block)
         return blocks_by_bbox
-
 
     def post_process(self, session_id, dmc_id, bucket, token):
         pdf_content = self.download_dmc_file(dmc_id, session_id, bucket)
@@ -916,66 +1748,135 @@ class KZSectionToolingService:
         return jsonify(self._process_pdf_common(pdf_content, session_id, bucket, token)), 200
 
     def process_detection_request(self, request):
+        import sys
+
+        # 这里的 print 会输出
+        print("=" * 100, flush=True)
+        print("!!! process_detection_request 被调用 !!!", flush=True)
+        sys.stdout.flush()
+
         session_id = f"{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-        logger.info(f"开始处理请求: {session_id}")
+        print(f"→ session_id: {session_id}", flush=True)
+
         request_data = request.get_json()
         dmc_id = request_data.get("dmc_id")
         bucket = request_data.get("bucket", self.config["default_bucket"])
         token = request.headers.get("token")
 
-        logger.info(f"请求参数: dmc_id={dmc_id}, bucket={bucket}")  # 添加日志
-
+        print(f"→ 请求参数: dmc_id={dmc_id}, bucket={bucket}", flush=True)
+        sys.stdout.flush()
 
         def generate_events():
+            # ⚠️ 关键：生成器内部也要强制刷新
+            import sys
+            print("=" * 100, flush=True)
+            print("!!! generate_events 生成器开始执行 !!!", flush=True)
+            sys.stdout.flush()
+
             try:
+                print("→ 开始文件大小检查...", flush=True)
+                sys.stdout.flush()
+
                 # 检查文件大小
                 dmcutil = DmcUtil()
                 file_size = self._get_file_size_with_retry(dmcutil, dmc_id, bucket)
 
+                print(f"→ 文件大小: {file_size}", flush=True)
+                sys.stdout.flush()
+
                 if file_size == -1:
+                    print("→ 无法获取文件大小", flush=True)
                     yield self._format_sse_event(session_id, "failed",
                                                  {"failed_info": "服务端繁忙，多次调用无法获取文件大小"})
                     return
                 elif file_size > kz_file_limit_size:
+                    print("→ 文件过大", flush=True)
                     yield self._format_sse_event(session_id, "failed",
                                                  {"failed_info": "文件过大无法解析"})
                     return
 
-                # 在子线程中处理（复用当前实例，不重新创建）
+                print("→ 开始子线程处理...", flush=True)
+                sys.stdout.flush()
+
+                # 在子线程中处理
                 process_complete = threading.Event()
                 results = {}
                 error_msg = None
 
                 def process_pic_wrapper():
                     nonlocal results, error_msg
+                    import sys
+                    import traceback
+
+                    # 强制刷新输出
+                    print("=" * 100)
+                    print("!!! 子线程 process_pic_wrapper 开始执行 !!!")
+                    print("=" * 100)
+                    sys.stdout.flush()
+                    sys.stderr.flush()
+
                     try:
                         logger.info(f"开始进行图纸内容识别")
-                        results = self.post_process(session_id, dmc_id, bucket, token)  # 使用self
+                        print(f"→ 开始调用 post_process, session_id={session_id}")
+                        sys.stdout.flush()
+
+                        results = self.post_process(session_id, dmc_id, bucket, token)
+
+                        print(f"→ post_process 返回成功")
+                        sys.stdout.flush()
                         logger.info(f"图纸内容识别完成")
+
                     except Exception as e:
                         error_msg = str(e)
+                        print(f"✗ 子线程错误: {e}")
+                        traceback.print_exc()
+                        sys.stdout.flush()
+                        sys.stderr.flush()
                         logger.error(f"图纸内容识别失败: {e}", exc_info=True)
                     finally:
+                        print("→ 子线程执行结束")
+                        sys.stdout.flush()
                         process_complete.set()
 
                 processing_thread = threading.Thread(target=process_pic_wrapper, daemon=True)
                 processing_thread.start()
 
+                print("→ 子线程已启动，等待完成...", flush=True)
+                sys.stdout.flush()
+
                 # 发送心跳
+                heartbeat_count = 0
                 while not process_complete.is_set():
+                    heartbeat_count += 1
+                    print(f"→ 发送心跳 #{heartbeat_count}", flush=True)
+                    sys.stdout.flush()
                     yield self._format_sse_event(session_id, "heartbeat", {})
                     process_complete.wait(kz_heartbeat_interval)
 
                 if error_msg:
+                    print(f"→ 处理出错: {error_msg}", flush=True)
                     raise Exception(error_msg)
 
                 processing_thread.join()
+
+                print("→ 处理完成，发送结果...", flush=True)
+                sys.stdout.flush()
+
                 yield self._format_sse_event(session_id, "message", results)
                 yield self._format_sse_event(session_id, "SUCCESS", "所有解析结果已发送完成")
 
+                print("→ 所有事件已发送", flush=True)
+                sys.stdout.flush()
+
             except Exception as e:
-                logger.error(f"处理请求失败: {e}", exc_info=True)
+                print(f"✗ generate_events 错误: {e}", flush=True)
+                import traceback
+                traceback.print_exc()
+                sys.stdout.flush()
                 yield self._format_sse_event(session_id, "failed", str(e))
+
+        print("→ 返回 SSE Response...", flush=True)
+        sys.stdout.flush()
 
         return Response(
             generate_events(),
@@ -1063,8 +1964,10 @@ class KZSectionToolingService:
         # 否则重新OCR
         try:
             logger.debug("通过OCR服务重新识别文本")
+            # 这里调用的是 _call_ocr_service，它默认如果不传 return_bbox=True，返回的是 2个元素
             lines = self._call_ocr_service(img)
-            return '\n'.join([text for text, _ in lines]) if lines else ''
+            # 为了保险，这里也改为 item[0]
+            return '\n'.join([item[0] for item in lines]) if lines else ''
         except Exception as e:
             logger.warning(f"OCR识别失败: {e}")
             return ''
@@ -1091,30 +1994,34 @@ class KZSectionToolingService:
             # ========== 1. 处理inside区域：混合text和table，统一排序分段 ==========
             context_items = []
 
-            # 收集所有text块
+            # 收集 text
             for item in grouped_images.get('text', []):
-                if isinstance(item, tuple) and len(item) >= 4:
-                    img, original_order, seg_info, order_display = item
+                # 【修改】解包 page
+                if isinstance(item, tuple) and len(item) >= 5:
+                    img, original_order, seg_info, order_display, page = item
                     context_items.append({
+                        'page': page,  # 存入
                         'original_order': original_order,
                         'type': 'text',
                         'image': img,
                         'seg_info': seg_info
                     })
 
-            # 收集所有table块
+            # 收集 table
             for item in grouped_images.get('table', []):
-                if isinstance(item, tuple) and len(item) >= 3:
-                    img, original_order, order_display = item
+                # 【修改】解包 page
+                if isinstance(item, tuple) and len(item) >= 4:
+                    img, original_order, order_display, page = item
                     context_items.append({
+                        'page': page,  # 存入
                         'original_order': original_order,
                         'type': 'table',
                         'image': img,
                         'seg_info': None
                     })
 
-            # 按原始顺序排序
-            context_items.sort(key=lambda x: x['original_order'])
+            # 【关键修改】排序：先 page，后 original_order
+            context_items.sort(key=lambda x: (x['page'], x['original_order']))
 
             logger.info(f"Context原始顺序: {[(x['type'], x['original_order']) for x in context_items]}")
 
@@ -1163,19 +2070,21 @@ class KZSectionToolingService:
             outside_items = []
 
             for item in grouped_images.get('outside', []):
-                if isinstance(item, tuple) and len(item) >= 4:
-                    img, original_order, seg_info, order_display = item
+                # 【修改】解包 page
+                if isinstance(item, tuple) and len(item) >= 5:
+                    img, original_order, seg_info, order_display, page = item
                     original_type = seg_info.get('original_category', 'text')
 
                     outside_items.append({
+                        'page': page,  # 存入
                         'original_order': original_order,
                         'type': original_type,
                         'image': img,
                         'seg_info': seg_info
                     })
 
-            # 按原始顺序排序
-            outside_items.sort(key=lambda x: x['original_order'])
+            # 【关键修改】排序：先 page，后 original_order
+            outside_items.sort(key=lambda x: (x['page'], x['original_order']))
 
             # 展开分段并重新编号
             new_idx = 1
@@ -1263,7 +2172,6 @@ class KZSectionToolingService:
 
             # ========== 5. 调用下游接口 ==========
             from web.api.kz_tools_api import kz_recognize
-            print(downstream_data)
             result = kz_recognize(downstream_data, bucket, token)
 
             return result
