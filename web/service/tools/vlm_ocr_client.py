@@ -147,10 +147,25 @@ class VLMOCRClient:
 
         try:
             from openai import OpenAI
-            self.client = OpenAI(api_key="EMPTY", base_url=self.base_url)
+            import httpx
+
+            # ========== 关键修复：创建明确不使用代理的 HTTP 客户端 ==========
+            http_client = httpx.Client(
+                timeout=httpx.Timeout(timeout, connect=10.0),
+                # 不传任何代理参数，使用默认设置
+            )
+
+            # 使用自定义 HTTP 客户端初始化 OpenAI
+            self.client = OpenAI(
+                api_key="EMPTY",
+                base_url=self.base_url,
+                http_client=http_client  # 这是关键！
+            )
+
             logger.info(f"✓ VLM OCR客户端初始化: {self.base_url}, model={self.model}")
+
         except Exception as e:
-            logger.error(f"VLM OCR客户端初始化失败: {e}")
+            logger.error(f"VLM OCR客户端初始化失败: {e}", exc_info=True)
             raise
 
     def _save_debug_image(self, pil_img: Image.Image, stage: str) -> str:

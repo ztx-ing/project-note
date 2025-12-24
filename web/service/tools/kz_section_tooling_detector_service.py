@@ -136,7 +136,7 @@ CONFIG = {
 
         # 规则分段配置
         "rules": {
-            "enabled": True,
+            "enabled": False,
             "exclude_sub_levels": True,
         },
 
