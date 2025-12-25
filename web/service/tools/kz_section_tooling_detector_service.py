@@ -77,8 +77,8 @@ CONFIG = {
 
     # --- 可视化配置 ---
     "visualization_options": {
-        "draw_all_detections": False,
-        "draw_reading_order": False,  # 如果设为 True，会调用优化后的画图逻辑
+        "draw_all_detections": True,
+        "draw_reading_order": True,  # 如果设为 True，会调用优化后的画图逻辑
         # 定义不同区域的配色方案 (阅读顺序连线或标号颜色)
         "color_schemes": {
             "inside": {"text": "#0000FF", "table": "#00FFFF"},  # 蓝色系
@@ -260,6 +260,11 @@ class ReadingOrderProcessor:
         if in_peak:
             current_lane_range[1] = width
             peaks.append(tuple(current_lane_range))
+
+        # 如果没有识别出任何泳道（分栏），则将所有块作为一个整体返回，避免后续报错
+        if not peaks:
+            logger.warning("未识别出有效分栏，将所有块视为单栏处理")
+            return [blocks]
 
         # 根据确定的山峰区间分发块
         # 逻辑：块的中心点落在哪个区间，就属于哪个泳道
