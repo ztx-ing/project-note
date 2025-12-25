@@ -25,6 +25,7 @@ from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
 from web.util.gpt4o_pics import is_url
 from web.util.log_setting import setup_logging
 
+
 logger = setup_logging()
 
 # 全局配置
@@ -462,6 +463,18 @@ class KZSectionToolingService:
 
             try:
                 logger.info(f"→ 调用预处理服务: {preprocess_url}/preprocess")
+
+
+                # ✅ 调试：保存预处理前的图片
+                # debug_dir = "temp/debug_preprocess"
+                # os.makedirs(debug_dir, exist_ok=True)
+                # import time
+                # timestamp = int(time.time() * 1000)
+                
+                # before_path = os.path.join(debug_dir, f"{timestamp}_1_before_preprocess.jpg")
+                # img_to_process.save(before_path, format='JPEG', quality=95)
+                # logger.info(f"✓ 已保存预处理前图片: {before_path}, size={img_to_process.size}, mode={img_to_process.mode}")
+
                 buffer = io.BytesIO()
                 img_to_process.save(buffer, format='JPEG', quality=95)
                 buffer.seek(0)
@@ -475,6 +488,14 @@ class KZSectionToolingService:
 
                 if preprocess_response.status_code == 200:
                     preprocessed_bytes = preprocess_response.content
+
+                    # ✅ 调试：保存预处理服务原始返回的字节（不经过PIL处理）
+                    # raw_response_path = os.path.join(debug_dir, f"{timestamp}_2_raw_response.jpg")
+                    # with open(raw_response_path, 'wb') as f:
+                    #     f.write(preprocessed_bytes)
+                    # logger.info(f"✓ 已保存预处理服务原始返回: {raw_response_path}, bytes={len(preprocessed_bytes)}")
+
+
                     rectified_image = Image.open(io.BytesIO(preprocessed_bytes))
                     rectify_info = {
                         'rectified': True,
@@ -1331,6 +1352,8 @@ class KZSectionToolingService:
         # A. 字母 + 数字 + 标点 (解决 B1. / A-1. 问题)
         # 匹配: B1., A-1.
         numbering_patterns.append(r'^[A-Z]\s*[-]?\s*\d+\s*[\.．、]')
+
+        numbering_patterns.append(r'^[A-Z]\s*[\.．、]\s+')
 
         # B. 特殊符号 + 数字 (解决 ◎ 6. / ● 7. 问题)
         # 匹配: ◎6., ● 7.
