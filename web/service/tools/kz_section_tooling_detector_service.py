@@ -78,8 +78,8 @@ CONFIG = {
 
     # --- 可视化配置 ---
     "visualization_options": {
-        "draw_all_detections": True,
-        "draw_reading_order": True,  # 如果设为 True，会调用优化后的画图逻辑
+        "draw_all_detections": False,
+        "draw_reading_order": False,  # 如果设为 True，会调用优化后的画图逻辑
         # 定义不同区域的配色方案 (阅读顺序连线或标号颜色)
         "color_schemes": {
             "inside": {"text": "#0000FF", "table": "#00FFFF"},  # 蓝色系
