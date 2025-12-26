@@ -681,7 +681,7 @@ def kz_recognize(data, bucket, token):
                 "tooling_drawing":[],
                 "horizontal_section_drawing":[],
                 "control_point":[],
-                "engraving_position":[{"static_curve": []}],
+                "engraving_position":[],
                 "context": out_list
             },
             "debug_info": debug_info,
