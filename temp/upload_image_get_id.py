@@ -93,7 +93,8 @@ def test_recognition(dmc_id, bucket='PLM'):
 
 if __name__ == "__main__":
     # 配置
-    image_path = "0087.jpg"
+    image_path = "10-客户图纸测试-10.pdf"
+
     bucket = 'KSC'  # ← 改这里！从PLM改为KSC
 
     # 检查文件是否存在

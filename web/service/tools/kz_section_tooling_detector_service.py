@@ -883,7 +883,7 @@ class KZSectionToolingService:
                     logger.info(f"Page {idx} 可视化URL: {vis_url}")
 
         # 7. 调用下游接口
-        kz_response = self.call_kz_recognize_with_order(grouped_images, bucket, token)
+        kz_response = self.call_kz_recognize_with_order(grouped_images, bucket, token, session_id)
         kz_response["session_id"] = session_id
         kz_response["visualizations"] = page_visualizations
         return kz_response
@@ -2000,7 +2000,7 @@ class KZSectionToolingService:
             logger.warning(f"OCR识别失败: {e}")
             return ''
 
-    def call_kz_recognize_with_order(self, grouped_images, bucket, token):
+    def call_kz_recognize_with_order(self, grouped_images, bucket, token, session_id=None):
         """调用下游接口 - 使用context统一格式，正确处理混合排序和分段"""
         try:
             # 准备传给下游的数据
@@ -2198,7 +2198,14 @@ class KZSectionToolingService:
                     content_preview = str(item.get('content', ''))[:50] if item['type'] == 'text' else '<Image>'
                     logger.info(f"  idx={item['idx']}, type={item['type']}, content={content_preview}")
 
-            # ========== 5. 调用下游接口 ==========
+            # ========== 5. 保存图片（新增）==========
+            # try:
+            #     save_dir, saved_count = self._save_downstream_images(downstream_data, session_id)
+            #     logger.info(f"downstream_data 图片已保存到: {save_dir}")
+            # except Exception as e:
+            #     logger.warning(f"保存 downstream_data 图片失败（不影响主流程）: {e}")
+
+            # ========== 6. 调用下游接口 ==========
             from web.api.kz_tools_api import kz_recognize
             result = kz_recognize(downstream_data, bucket, token)
 
@@ -2207,3 +2214,77 @@ class KZSectionToolingService:
         except Exception as e:
             logger.error(f"调用下游接口失败: {str(e)}", exc_info=True)
             return {"error": f"调用下游接口失败: {str(e)}"}
+
+    def _save_downstream_images(self, downstream_data, session_id):
+        """保存 downstream_data 中的所有图片用于调试"""
+        import os
+        from PIL import Image
+        import time
+
+        # 创建保存目录
+        save_dir = os.path.join(
+            self.config.get('output_dir', 'temp/results'),
+            'downstream_images',
+            session_id or f"batch_{int(time.time())}"
+        )
+        os.makedirs(save_dir, exist_ok=True)
+
+        logger.info(f"========== 保存 downstream_data 图片 ==========")
+        logger.info(f"保存目录: {save_dir}")
+
+        saved_count = 0
+
+        # 1. 处理 context 中的表格图片
+        if 'context' in downstream_data:
+            for item in downstream_data['context']:
+                if isinstance(item, dict) and item.get('type') == 'table':
+                    img = item.get('content')
+                    if isinstance(img, Image.Image):
+                        idx = item.get('idx', saved_count + 1)
+                        filename = f"context_table_idx{idx}.jpg"
+                        filepath = os.path.join(save_dir, filename)
+                        img.save(filepath, format='JPEG', quality=95)
+                        saved_count += 1
+                        logger.info(f"  ✓ 保存: {filename}, 尺寸: {img.size}")
+
+        # 2. 处理 outside 中的表格图片
+        if 'outside' in downstream_data:
+            for item in downstream_data['outside']:
+                if isinstance(item, dict) and item.get('type') == 'table':
+                    img = item.get('content')
+                    if isinstance(img, Image.Image):
+                        idx = item.get('idx', saved_count + 1)
+                        filename = f"outside_table_idx{idx}.jpg"
+                        filepath = os.path.join(save_dir, filename)
+                        img.save(filepath, format='JPEG', quality=95)
+                        saved_count += 1
+                        logger.info(f"  ✓ 保存: {filename}, 尺寸: {img.size}")
+
+        # 3. 处理其他类别的图片
+        other_categories = [
+            'poumian', 'gongzhuang', 'hengpou', 'kezi', 'keziw',
+            'quxian', 'quxian_s', 'tuyou', 'strength', 'other_zhuangzhi'
+        ]
+
+        for category in other_categories:
+            if category in downstream_data and downstream_data[category]:
+                for idx, img in enumerate(downstream_data[category], 1):
+                    if isinstance(img, Image.Image):
+                        filename = f"{category}_{idx}.jpg"
+                        filepath = os.path.join(save_dir, filename)
+                        img.save(filepath, format='JPEG', quality=95)
+                        saved_count += 1
+                        logger.info(f"  ✓ 保存: {filename}, 尺寸: {img.size}")
+
+        # 4. 处理控制点表格
+        if 'control_table' in downstream_data:
+            img = downstream_data.get('control_table')
+            if isinstance(img, Image.Image):
+                filename = "control_table.jpg"
+                filepath = os.path.join(save_dir, filename)
+                img.save(filepath, format='JPEG', quality=95)
+                saved_count += 1
+                logger.info(f"  ✓ 保存: {filename}, 尺寸: {img.size}")
+
+        logger.info(f"========== 共保存 {saved_count} 张图片 ==========")
+        return save_dir, saved_count
