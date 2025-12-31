@@ -24,6 +24,7 @@ from config import dmc_username, dmc_pwdhash, dmc_url, yolo_url, kz_file_limit_s
 from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
 from web.util.gpt4o_pics import is_url
 from web.util.log_setting import setup_logging
+from web.util.authorization_utils import AuthorizationUtils
 
 
 logger = setup_logging()
@@ -303,6 +304,10 @@ class ReadingOrderProcessor:
 class KZSectionToolingService:
     def __init__(self):
         self.config = CONFIG
+        # === 新增：初始化鉴权工具 ===
+        self.auth_tool = AuthorizationUtils()
+        self.app_id = "kcf"
+
         self.font_loader = FontLoader(
             font_path=self.config["font_path"],
             font_size=self.config["font_size"]
@@ -389,7 +394,9 @@ class KZSectionToolingService:
 
         # 检查预处理服务
         try:
-            response = requests.get(f"{preprocess_url}/health", timeout=5)
+            # === 修改：添加 headers ===
+            token = self.auth_tool.create_authorization(app_id=self.app_id)
+            response = requests.get(f"{preprocess_url}/health", headers={"Authorization": token}, timeout=5)
             if response.status_code == 200:
                 logger.info(f"✓ 预处理服务可用: {preprocess_url}")
             else:
@@ -407,7 +414,9 @@ class KZSectionToolingService:
 
         try:
             # 尝试获取模型列表来验证服务可用性
-            response = requests.get(f"{base_url}/models", timeout=5)
+            # === 修改：添加 headers ===
+            token = self.auth_tool.create_authorization(app_id=self.app_id)
+            response = requests.get(f"{base_url}/models", headers={"Authorization": token}, timeout=5)
             if response.status_code == 200:
                 logger.info(f"✓ VLM服务可用: {base_url}")
             else:
@@ -437,6 +446,11 @@ class KZSectionToolingService:
                 'scale_factor': 1.0,
                 'error': 'vision_service_disabled'
             }
+        
+        # === 新增：生成鉴权 Header ===
+        # 建议在每次请求前生成，以保证时间戳最新
+        auth_token = self.auth_tool.create_authorization(app_id=self.app_id)
+        headers = {"Authorization": auth_token}
 
         try:
             preprocess_url = self.vision_config.get("preprocess_url")
@@ -483,6 +497,7 @@ class KZSectionToolingService:
                     f"{preprocess_url}/preprocess",
                     files={'image': ('image.jpg', buffer, 'image/jpeg')},
                     data={'device': 'gpu'},
+                    headers=headers,  # === 修改：添加 headers ===
                     timeout=timeout
                 )
 
@@ -520,6 +535,7 @@ class KZSectionToolingService:
                 detect_response = requests.post(
                     f"{detect_url}/yolo_detect",
                     files={'file': ('image.jpg', buffer, 'image/jpeg')},
+                    headers=headers,  # === 修改：添加 headers ==
                     timeout=timeout
                 )
 
@@ -775,56 +791,100 @@ class KZSectionToolingService:
             vision_result = self._call_vision_service(img)
 
             if vision_result['success']:
-                # 使用矫正后的图片（坐标和此图尺寸匹配）
                 processed_img = vision_result['rectified_image']
+                original_img = vision_result['original_image']
                 scale_factor = vision_result['scale_factor']
+                rectify_info = vision_result.get('rectify_info', {})
 
-                processed_images.append(processed_img)
-                original_images.append(vision_result['original_image'])
+                # ========== 关键：检测 padding ==========
+                # 预处理服务添加了 50 像素 padding
+                PADDING = 50
 
-                logger.info(f"第 {page_idx} 页: 处理后尺寸={processed_img.size}, 缩放比例={scale_factor:.3f}")
+                # 检查尺寸变化来确认是否有 padding
+                pre_size = rectify_info.get('original_size', [0, 0])  # 预缩放后，预处理前
+                post_size = rectify_info.get('processed_size', list(processed_img.size))  # 预处理后
 
-                # 处理检测结果
+                # 如果宽高各增加了约 100，说明有 padding
+                has_padding = (
+                        abs((post_size[0] - pre_size[0]) - 100) < 10 and
+                        abs((post_size[1] - pre_size[1]) - 100) < 10
+                ) if pre_size[0] > 0 else True  # 默认假设有 padding
+
+                logger.info(f"预处理信息: pre={pre_size}, post={post_size}, has_padding={has_padding}")
+
                 detections = vision_result['detections']
                 for i in range(len(detections.get('xyxy', []))):
                     bbox = detections['xyxy'][i]
                     conf = detections['conf'][i]
                     class_name = detections['names'][i]
 
-                    # 阈值过滤
                     threshold = self.config["class_thresholds"].get(class_name, self.config["conf_threshold"])
                     if conf < threshold:
                         continue
 
+                    # 检测坐标（基于 rectified_image，含 padding）
                     x1, y1, x2, y2 = map(int, bbox)
 
-                    # ✅ 边界检查，防止越界
+                    # 边界检查
                     x1 = max(0, min(x1, processed_img.width - 1))
                     y1 = max(0, min(y1, processed_img.height - 1))
                     x2 = max(0, min(x2, processed_img.width))
                     y2 = max(0, min(y2, processed_img.height))
 
-                    # 跳过无效框
                     if x2 <= x1 or y2 <= y1:
-                        logger.warning(f"跳过无效bbox: [{x1}, {y1}, {x2}, {y2}]")
                         continue
+
+                    # ========== ✅ 正确的坐标映射 ==========
+                    if scale_factor != 1.0:
+                        # 步骤1: 减去 padding 偏移
+                        if has_padding:
+                            no_pad_x1 = x1 - PADDING
+                            no_pad_y1 = y1 - PADDING
+                            no_pad_x2 = x2 - PADDING
+                            no_pad_y2 = y2 - PADDING
+                        else:
+                            no_pad_x1, no_pad_y1, no_pad_x2, no_pad_y2 = x1, y1, x2, y2
+
+                        # 步骤2: 逆缩放到原图坐标
+                        orig_x1 = int(no_pad_x1 / scale_factor)
+                        orig_y1 = int(no_pad_y1 / scale_factor)
+                        orig_x2 = int(no_pad_x2 / scale_factor)
+                        orig_y2 = int(no_pad_y2 / scale_factor)
+
+                        # 步骤3: 边界检查
+                        orig_x1 = max(0, min(orig_x1, original_img.width - 1))
+                        orig_y1 = max(0, min(orig_y1, original_img.height - 1))
+                        orig_x2 = max(0, min(orig_x2, original_img.width))
+                        orig_y2 = max(0, min(orig_y2, original_img.height))
+
+                        # 确保有效
+                        if orig_x2 <= orig_x1 or orig_y2 <= orig_y1:
+                            logger.warning(f"映射后坐标无效: {[orig_x1, orig_y1, orig_x2, orig_y2]}")
+                            # 回退到从 rectified_image 裁剪
+                            cropped_image = processed_img.crop((x1, y1, x2, y2))
+                            original_bbox = [x1, y1, x2, y2]
+                        else:
+                            # ✅ 从原图裁剪（高清）
+                            cropped_image = original_img.crop((orig_x1, orig_y1, orig_x2, orig_y2))
+                            original_bbox = [orig_x1, orig_y1, orig_x2, orig_y2]
+
+                            logger.info(
+                                f"坐标映射: 检测{[x1, y1, x2, y2]} → 去padding{[no_pad_x1, no_pad_y1, no_pad_x2, no_pad_y2]} → 原图{original_bbox}")
+                    else:
+                        cropped_image = processed_img.crop((x1, y1, x2, y2))
+                        original_bbox = [x1, y1, x2, y2]
 
                     detection = {
                         "class_name": class_name,
                         "confidence": conf,
                         "page": page_idx,
                         "bbox": [x1, y1, x2, y2],
-                        "cropped_image": processed_img.crop((x1, y1, x2, y2)),
-                        # ✅ 新增：保存缩放信息，供后续需要原图坐标时使用
+                        "cropped_image": cropped_image,
                         "scale_factor": scale_factor,
-                        "original_bbox": [
-                            int(x1 / scale_factor),
-                            int(y1 / scale_factor),
-                            int(x2 / scale_factor),
-                            int(y2 / scale_factor)
-                        ] if scale_factor != 1.0 else [x1, y1, x2, y2]
+                        "original_bbox": original_bbox
                     }
                     all_detections.append(detection)
+
                     logger.info(f"第 {page_idx} 页检测到 {class_name}, 置信度: {conf:.4f}, bbox: {[x1, y1, x2, y2]}")
             else:
                 # 服务失败，使用原图

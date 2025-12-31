@@ -5,6 +5,7 @@ import io
 import logging
 from PIL import Image
 from typing import List, Tuple, Optional
+from web.util.authorization_utils import AuthorizationUtils
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,11 @@ class OCRClient:
         self.service_url = service_url.rstrip('/')
         self.timeout = timeout
         self.max_retries = max_retries
+
+        # === 新增初始化 ===
+        self.auth_tool = AuthorizationUtils()
+        self.app_id = "kcf"  
+
         logger.info(f"OCR客户端初始化，服务地址: {self.service_url}")
 
     def ocr_image(
@@ -51,6 +57,10 @@ class OCRClient:
                 pil_img.save(buffered, format="PNG")
                 img_base64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
 
+                # === 新增：生成 Token ===
+                token = self.auth_tool.create_authorization(app_id=self.app_id)
+                headers = {"Authorization": token}
+
                 response = requests.post(
                     f"{self.service_url}/ocr",
                     json={
@@ -59,6 +69,7 @@ class OCRClient:
                         'apply_filter': apply_filter,
                         'preserve_case': preserve_case  # 这里会将 True/False 发送给 Server
                     },
+                    headers=headers,  # === 修改：添加 headers ===
                     timeout=self.timeout
                 )
 
@@ -118,6 +129,10 @@ class OCRClient:
                 pil_img.save(buffered, format="PNG")
                 img_base64 = base64.b64encode(buffered.getvalue()).decode('utf-8')
 
+                # === 新增：生成 Token ===
+                token = self.auth_tool.create_authorization(app_id=self.app_id)
+                headers = {"Authorization": token}
+
                 response = requests.post(
                     f"{self.service_url}/ocr",
                     json={
@@ -127,6 +142,7 @@ class OCRClient:
                         'preserve_case': preserve_case,
                         'return_bbox': True
                     },
+                    headers=headers,  # === 修改：添加 headers ===
                     timeout=self.timeout
                 )
 

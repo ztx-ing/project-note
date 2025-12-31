@@ -2,6 +2,7 @@ import requests
 import json
 import logging
 from config import kz_vl_model
+from web.util.authorization_utils import AuthorizationUtils
 
 logger = logging.getLogger(__name__)
 
@@ -9,6 +10,11 @@ logger = logging.getLogger(__name__)
 class VLChatManager:
     def __init__(self):
         self.base_url = kz_vl_model
+
+        # === 新增初始化 ===
+        self.auth_tool = AuthorizationUtils()
+        self.app_id = "kcf"  # 你的 AppID
+
         logger.info(f"VLChatManager初始化，API地址: {self.base_url}")
         print(f"VLChatManager初始化，使用requests直接调用API: {self.base_url}")
 
@@ -44,9 +50,13 @@ class VLChatManager:
             "top_p": 0.95
         }
 
+        # === 新增：生成 Token ===
+        token = self.auth_tool.create_authorization(app_id=self.app_id)
+
+
         headers = {
             "Content-Type": "application/json",
-            "Authorization": "Bearer EMPTY"
+            "Authorization": token  
         }
 
         # 发送请求

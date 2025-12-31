@@ -46,6 +46,7 @@ import time
 from web.api.kz_api_zixuan.kz_tech_pdfparse.kz_dmc_service import DmcUtil
 from web.util.log_setting import setup_logging
 from config import iam_url, iam_token_analyze, iam_app_token, kz_vl_model
+from web.util.authorization_utils import AuthorizationUtils
 
 print("✓ 所有模块导入完成")
 print(f"LLM服务配置: {kz_vl_model}")
@@ -79,6 +80,11 @@ def diagnose_llm_service():
         "diagnosis_time": time.strftime("%Y-%m-%d %H:%M:%S")
     }
 
+    # === 新增：初始化鉴权工具 ===
+    auth_tool = AuthorizationUtils()
+    # 生成 Header (AppID 根据你的实际业务填写，例如 "kcf")
+    auth_header = {"Authorization": auth_tool.create_authorization(app_id="kcf")} 
+
     try:
         # 1. 测试服务可达性
         logger.info(f"测试LLM服务连接: {kz_vl_model}")
@@ -86,7 +92,7 @@ def diagnose_llm_service():
         models_url = f"{kz_vl_model}/models"
 
         try:
-            response = requests.get(models_url, timeout=5)
+            response = requests.get(models_url, headers=auth_header, timeout=5)
             diagnosis["service_accessible"] = True
             logger.info(f"✓ 服务连接成功，状态码: {response.status_code}")
             print(f"✓ LLM 服务连接成功 (状态码: {response.status_code})")
@@ -129,7 +135,7 @@ def diagnose_llm_service():
                     "max_tokens": 10
                 }
 
-                response = requests.post(chat_url, json=test_payload, timeout=10)
+                response = requests.post(chat_url, json=test_payload,headers=auth_header, timeout=10)
                 if response.status_code == 200:
                     diagnosis["test_chat_success"] = True
                     logger.info(f"✓ Chat接口测试成功")

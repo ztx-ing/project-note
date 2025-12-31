@@ -12,6 +12,7 @@ from typing import Optional, Tuple
 from PIL import Image
 
 from web.util.log_setting import setup_logging
+from web.util.authorization_utils import AuthorizationUtils
 
 logger = setup_logging()
 
@@ -139,6 +140,10 @@ class VLMOCRClient:
         # 新增：调试图片配置
         self.save_debug_images = save_debug_images
         self.debug_image_dir = debug_image_dir
+
+        # === 新增初始化 ===
+        self.auth_tool = AuthorizationUtils()
+        self.app_id = "kcf"
 
         # 创建调试目录
         if self.save_debug_images:
@@ -312,6 +317,9 @@ class VLMOCRClient:
             else:
                 logger.info(f"调用VLM进行OCR，原始图片大小: {pil_img.size}")
 
+            # === 新增：生成动态 Token ===
+            token = self.auth_tool.create_authorization(app_id=self.app_id)
+
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=[
@@ -325,6 +333,8 @@ class VLMOCRClient:
                 ],
                 temperature=0.01,
                 max_tokens=4096,
+                # === 修改：在这里注入 Headers ===
+                extra_headers={"Authorization": token} 
             )
 
             result_text = response.choices[0].message.content
