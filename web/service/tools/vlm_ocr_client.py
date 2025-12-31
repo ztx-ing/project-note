@@ -209,6 +209,11 @@ class VLMOCRClient:
         """
         将PIL图像编码为base64
 
+        缩放模式（由 max_side 控制）：
+          - max_side > 0: 基于最大边缩放
+          - max_side < 0: 基于面积缩放，面积 = abs(max_side)²
+          - max_side = 0: 不缩放
+
         Returns:
             (mime_type, base64_data, processed_image)
         """
@@ -220,11 +225,31 @@ class VLMOCRClient:
             w, h = img.size
 
             # 缩放处理
-            if self.max_side > 0 and max(w, h) > self.max_side:
-                scale = self.max_side / max(w, h)
-                new_size = (max(1, int(w * scale)), max(1, int(h * scale)))
-                img = img.resize(new_size, Image.LANCZOS)
-                logger.info(f"图片缩放: {w}x{h} -> {new_size[0]}x{new_size[1]}")
+            if self.max_side == 0:
+                # 不缩放
+                logger.info(f"VLM图片[不缩放]: {w}x{h}")
+            elif self.max_side < 0:
+                # 面积模式
+                max_pixels = abs(self.max_side) ** 2
+                current_pixels = w * h
+                if current_pixels > max_pixels:
+                    scale = (max_pixels / current_pixels) ** 0.5
+                    new_w, new_h = int(w * scale), int(h * scale)
+                    img = img.resize((new_w, new_h), Image.LANCZOS)
+                    logger.info(
+                        f"VLM图片[面积模式]: {w}x{h} -> {new_w}x{new_h} (scale={scale:.3f}, 限制={abs(self.max_side)}²={max_pixels})")
+                else:
+                    logger.info(f"VLM图片[面积模式]: {w}x{h} (无需缩放, 当前{current_pixels} <= 限制{max_pixels})")
+            else:
+                # 最大边模式
+                if max(w, h) > self.max_side:
+                    scale = self.max_side / max(w, h)
+                    new_w, new_h = int(w * scale), int(h * scale)
+                    img = img.resize((new_w, new_h), Image.LANCZOS)
+                    logger.info(
+                        f"VLM图片[边长模式]: {w}x{h} -> {new_w}x{new_h} (scale={scale:.3f}, 限制={self.max_side})")
+                else:
+                    logger.info(f"VLM图片[边长模式]: {w}x{h} (无需缩放, max={max(w, h)} <= 限制{self.max_side})")
 
                 # 保存缩放后的图片
                 self._save_debug_image(img, "2_resized")

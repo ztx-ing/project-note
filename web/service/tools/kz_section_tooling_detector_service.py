@@ -156,9 +156,9 @@ CONFIG = {
         "vlm": {
             "enabled": True,
             "save_debug_images": False,
-            "base_url": os.environ.get("vlm_base_url", "http://172.16.30.191:8001/v1"),
+            "base_url": os.environ.get("vlm_base_url", "http://172.16.30.194:8089/v1"),
             "model": os.environ.get("vlm_model", "openchat"),
-            "max_side": 0,  # 0表示不缩放
+            "max_side": -2048,  # 0表示不缩放
             "jpeg_quality": 95,
             "timeout": 60,
             "apply_post_process": True,  # 是否应用后处理规则
