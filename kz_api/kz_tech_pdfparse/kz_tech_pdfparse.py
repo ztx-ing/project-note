@@ -16,6 +16,7 @@ from util.log_setting.log_setting import setup_logging
 from config import (
     kz_parse_url as PARSE_URL,
     kz_img_temp_path as img_temp_path,
+    mineru_key,
 )
 
 logger = setup_logging()
@@ -61,6 +62,9 @@ def upload_pdf_file(pdf_path: str, output_dir: str, retry=3):
             }
             logger.info(f"即将向服务器发起文件解析请求")
             # 发送POST请求（设置更长超时时间，避免频繁超时）
+            header = {}
+            if mineru_key and mineru_key.strip():
+                header["Authorization"] = f"Bearer {mineru_key}"
             response = requests.post(
                 PARSE_URL, data=data, files=files, timeout=3600  # 增加超时时间 [[5]]
             )
