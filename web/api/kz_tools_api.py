@@ -313,9 +313,9 @@ def kz_sp(pic):
         logger.info(f"[{function_name}] Step 5: 字段映射")
         debug_info["steps"].append("5. 字段映射")
         sp_key_mapping = {
-            "最大外径": "buffer_block_max_outer_diameter",
-            "自由高度": "buffer_block_free_height",
-            "最小内径": "buffer_block_min_inner_diameter"
+            "缓冲块-最大外径": "buffer_block_max_outer_diameter",
+            "缓冲块-自由高度": "buffer_block_free_height",
+            "缓冲块-最小内径": "buffer_block_min_inner_diameter"
         }
         result = {sp_key_mapping.get(key, key): value for key, value in res_json.items()}
         logger.info(f"[{function_name}] ✓ 字段映射完成: {result}")
@@ -437,8 +437,8 @@ def kz_hp(pic):
         res_json = json.loads(res)
 
         hp_key_mapping = {
-            "最大外径": "buffer_block_max_outer_diameter",
-            "最小内径": "buffer_block_min_inner_diameter"
+            "缓冲块-最大外径": "buffer_block_max_outer_diameter",
+            "缓冲块-最小内径": "buffer_block_min_inner_diameter"
         }
         result = {hp_key_mapping.get(key, key): value for key, value in res_json.items()}
         result["type"] = "底视图"
