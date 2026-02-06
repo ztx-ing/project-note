@@ -523,6 +523,23 @@ def kz_table(context_data, bucket, token):
     """表格处理"""
     try:
         pic = context_data.get("content")
+        
+        # 【调试新增】保存本地图像
+        # try:
+        #     debug_dir = os.path.join(os.getcwd(), 'temp', 'table_images')
+        #     if not os.path.exists(debug_dir):
+        #         os.makedirs(debug_dir)
+            
+        #     # 使用时间戳和索引命名
+        #     timestamp = int(time.time() * 1000)
+        #     idx = context_data.get('idx', 'unknown')
+        #     save_path = os.path.join(debug_dir, f"table_idx{idx}_{timestamp}.png")
+            
+        #     pic.save(save_path)
+        #     logger.info(f"[DEBUG] 表格图像已保存至本地: {save_path}")
+        # except Exception as save_err:
+        #     logger.warning(f"[DEBUG] 保存本地调试图像失败: {str(save_err)}")
+
         buffered = io.BytesIO()
         pic.save(buffered, format="PNG")
         img_bytes = buffered.getvalue()

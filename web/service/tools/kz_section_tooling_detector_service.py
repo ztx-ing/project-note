@@ -79,8 +79,8 @@ CONFIG = {
 
     # --- 可视化配置 ---
     "visualization_options": {
-        "draw_all_detections": False,
-        "draw_reading_order": False,  # 如果设为 True，会调用优化后的画图逻辑
+        "draw_all_detections": True,  # True/False
+        "draw_reading_order": True,  # 如果设为 True，会调用优化后的画图逻辑
         # 定义不同区域的配色方案 (阅读顺序连线或标号颜色)
         "color_schemes": {
             "inside": {"text": "#0000FF", "table": "#00FFFF"},  # 蓝色系
@@ -152,7 +152,7 @@ CONFIG = {
             "temperature": 0,
         },
 
-        # ========== 新增：VLM OCR配置 ==========
+        # ========== VLM OCR配置 ==========
         "vlm": {
             "enabled": True,
             "save_debug_images": False,
@@ -424,7 +424,89 @@ class KZSectionToolingService:
         except Exception as e:
             logger.warning(f"⚠️ 无法连接VLM服务: {e}")
 
+    def _map_coords_to_original(self, x1, y1, x2, y2, rectify_info, scale_factor, original_img):
+        """
+        将检测坐标（基于 rectified_image）映射回原图坐标
 
+        Args:
+            x1, y1, x2, y2: 检测框坐标（基于 rectified_image）
+            rectify_info: 预处理信息，包含 rotation, padding, original_size 等
+            scale_factor: 预缩放因子
+            original_img: 原图 PIL Image
+
+        Returns:
+            [orig_x1, orig_y1, orig_x2, orig_y2]: 原图坐标
+        """
+        rotation = rectify_info.get('rotation', 0)
+        padding = rectify_info.get('padding', 50)
+        orig_w, orig_h = original_img.size  # 真正的原图尺寸
+
+        # 步骤1: 去掉 padding
+        x1 = x1 - padding
+        y1 = y1 - padding
+        x2 = x2 - padding
+        y2 = y2 - padding
+
+        # 步骤2: 逆缩放（如果有预缩放）
+        if scale_factor != 1.0:
+            x1 = x1 / scale_factor
+            y1 = y1 / scale_factor
+            x2 = x2 / scale_factor
+            y2 = y2 / scale_factor
+
+        # 步骤3: 逆旋转
+        # 计算旋转后的内容尺寸（用于坐标变换）
+        if rotation == 90 or rotation == 270:
+            # 旋转90°或270°后，宽高互换
+            content_w, content_h = orig_h, orig_w
+        else:
+            content_w, content_h = orig_w, orig_h
+
+        if rotation == 270:
+            # 预处理做了逆时针90°（=顺时针270°）
+            # 逆变换：顺时针90°
+            # (x, y) → (content_h - y, x)
+            new_x1 = content_h - y2
+            new_y1 = x1
+            new_x2 = content_h - y1
+            new_y2 = x2
+            x1, y1, x2, y2 = new_x1, new_y1, new_x2, new_y2
+
+        elif rotation == 180:
+            # 预处理做了180°
+            # 逆变换：再转180°
+            # (x, y) → (content_w - x, content_h - y)
+            new_x1 = content_w - x2
+            new_y1 = content_h - y2
+            new_x2 = content_w - x1
+            new_y2 = content_h - y1
+            x1, y1, x2, y2 = new_x1, new_y1, new_x2, new_y2
+
+        elif rotation == 90:
+            # 预处理做了顺时针90°（=逆时针270°）
+            # 逆变换：逆时针90°
+            # (x, y) → (y, content_w - x)
+            new_x1 = y1
+            new_y1 = content_w - x2
+            new_x2 = y2
+            new_y2 = content_w - x1
+            x1, y1, x2, y2 = new_x1, new_y1, new_x2, new_y2
+
+        # rotation == 0 时不需要变换
+
+        # 步骤4: 边界检查并取整
+        x1 = max(0, min(int(x1), orig_w - 1))
+        y1 = max(0, min(int(y1), orig_h - 1))
+        x2 = max(0, min(int(x2), orig_w))
+        y2 = max(0, min(int(y2), orig_h))
+
+        # 确保坐标有效
+        if x2 <= x1:
+            x2 = x1 + 1
+        if y2 <= y1:
+            y2 = y1 + 1
+
+        return [x1, y1, x2, y2]
 
     def _call_vision_service(self, image):
         """
@@ -458,6 +540,7 @@ class KZSectionToolingService:
             timeout = self.vision_config.get('timeout', 60)
             max_size = self.vision_config.get("max_size", 4096)
 
+            # 原图
             original_image = image.copy()
             original_size = image.size
 
@@ -468,26 +551,14 @@ class KZSectionToolingService:
             if max(image.size) > max_size:
                 scale_factor = max_size / max(image.size)
                 new_size = (int(image.width * scale_factor), int(image.height * scale_factor))
+                # 长/宽 > max_size为 缩放后的图，否则为原图
                 img_to_process = image.resize(new_size, Image.LANCZOS)
                 logger.info(f"图片预缩放: {original_size} → {new_size}, scale={scale_factor:.3f}")
 
             # ========== 步骤2：调用预处理服务 ==========
-            rectified_image = img_to_process
-            rectify_info = {'rectified': False}
-
+            rectify_info = {'rectified': False, 'rotation': 0, 'padding': 0}
             try:
                 logger.info(f"→ 调用预处理服务: {preprocess_url}/preprocess")
-
-
-                # ✅ 调试：保存预处理前的图片
-                # debug_dir = "temp/debug_preprocess"
-                # os.makedirs(debug_dir, exist_ok=True)
-                # import time
-                # timestamp = int(time.time() * 1000)
-                
-                # before_path = os.path.join(debug_dir, f"{timestamp}_1_before_preprocess.jpg")
-                # img_to_process.save(before_path, format='JPEG', quality=95)
-                # logger.info(f"✓ 已保存预处理前图片: {before_path}, size={img_to_process.size}, mode={img_to_process.mode}")
 
                 buffer = io.BytesIO()
                 img_to_process.save(buffer, format='JPEG', quality=95)
@@ -502,32 +573,48 @@ class KZSectionToolingService:
                 )
 
                 if preprocess_response.status_code == 200:
+                    # ========== 从响应头获取变换信息 ==========
+                    rotation = int(preprocess_response.headers.get('X-Rotation', 0))
+                    padding = int(preprocess_response.headers.get('X-Padding', 50))
+                    cls_id = int(preprocess_response.headers.get('X-Cls-Id', 0))
+                    score = float(preprocess_response.headers.get('X-Score', 0))
+
                     preprocessed_bytes = preprocess_response.content
 
-                    # ✅ 调试：保存预处理服务原始返回的字节（不经过PIL处理）
+                    #  调试：保存预处理服务原始返回的字节（不经过PIL处理）
                     # raw_response_path = os.path.join(debug_dir, f"{timestamp}_2_raw_response.jpg")
                     # with open(raw_response_path, 'wb') as f:
                     #     f.write(preprocessed_bytes)
-                    # logger.info(f"✓ 已保存预处理服务原始返回: {raw_response_path}, bytes={len(preprocessed_bytes)}")
+                    # logger.info(f"已保存预处理服务原始返回: {raw_response_path}, bytes={len(preprocessed_bytes)}")
 
 
+                    # preprocess服务返回的旋转+增加padding过的图，预期转正，但可能会失败不正
                     rectified_image = Image.open(io.BytesIO(preprocessed_bytes))
+
+                    # 【调试】
+                    # rectified_image.save(f"preprocess.jpg")
+
                     rectify_info = {
                         'rectified': True,
-                        'original_size': list(img_to_process.size),
-                        'processed_size': list(rectified_image.size),
-                        'size_changed': img_to_process.size != rectified_image.size
+                        'rotation': rotation,
+                        'padding': padding,
+                        'cls_id': cls_id,
+                        'score': score,
+                        'input_size': list(img_to_process.size),  # 缩放后的图
+                        'output_size': list(rectified_image.size), # 预处理后的图
                     }
-                    logger.info(f"✓ 预处理完成: {img_to_process.size} → {rectified_image.size}")
+
+                    logger.info(f"预处理完成: rotation={rotation}°, padding={padding}, "
+                                f"size: {img_to_process.size} -> {rectified_image.size}")
                 else:
-                    logger.warning(f"⚠️ 预处理失败(status={preprocess_response.status_code})，使用原图")
+                    logger.warning(f"预处理失败(status={preprocess_response.status_code})，使用原图")
 
             except Exception as e:
-                logger.warning(f"⚠️ 预处理服务异常，使用原图: {e}")
+                logger.warning(f"预处理服务异常，使用原图: {e}")
 
             # ========== 步骤3：调用检测服务 ==========
             try:
-                logger.info(f"→ 调用检测服务: {detect_url}/yolo_detect")
+                logger.info(f"调用检测服务: {detect_url}/yolo_detect")
                 buffer = io.BytesIO()
                 rectified_image.save(buffer, format='JPEG', quality=95)
                 buffer.seek(0)
@@ -540,7 +627,7 @@ class KZSectionToolingService:
                 )
 
                 if detect_response.status_code != 200:
-                    logger.error(f"✗ 检测服务失败: HTTP {detect_response.status_code}")
+                    logger.error(f"检测服务失败: HTTP {detect_response.status_code}")
                     return {
                         'success': False,
                         'rectified': rectify_info.get('rectified', False),
@@ -556,12 +643,12 @@ class KZSectionToolingService:
                 if 'count' not in detect_result:
                     detect_result['count'] = len(detect_result.get('xyxy', []))
 
-                logger.info(f"✓ 检测完成: 发现 {detect_result['count']} 个目标")
+                logger.info(f"检测完成: 发现 {detect_result['count']} 个目标")
 
                 return {
                     'success': True,
                     'rectified': rectify_info.get('rectified', False),
-                    'rectified_image': rectified_image,  # ⚠️ 关键：返回预处理后的图
+                    'rectified_image': rectified_image,
                     'original_image': original_image,
                     'detections': detect_result,  # 坐标基于rectified_image
                     'scale_factor': scale_factor,
@@ -590,6 +677,7 @@ class KZSectionToolingService:
                 'original_image': image,
                 'detections': {'xyxy': [], 'conf': [], 'cls': [], 'names': [], 'count': 0},
                 'scale_factor': 1.0,
+                'rectify_info': {'rotation': 0, 'padding': 0},
                 'error': str(e)
             }
 
@@ -761,7 +849,7 @@ class KZSectionToolingService:
 
     def _process_pdf_common(self, pdf_content, session_id, bucket, token):
         import sys
-        # 每个关键步骤都强制刷新
+
         print("=" * 100)
         print(f"_process_pdf_common 开始, session={session_id}")
         print("=" * 100)
@@ -776,13 +864,17 @@ class KZSectionToolingService:
                 img = img.convert('RGB')
             images = [img]
 
+        # 【调试】保存img
+        # for i,img_ in enumerate(images):
+        #     img_.save(f"image{i}.jpg")
+
         if not images:
             return {"success": False, "message": "PDF转换图像失败"}
 
-        # ========== 修改：使用视觉服务（矫正+检测一次完成）==========
+        # ========== 使用视觉服务（矫正+检测）==========
         all_detections = []
-        processed_images = []  # 保存处理后的图片用于后续可视化和裁剪
-        original_images = []  # 保存原图引用（可选）
+        processed_images = []  # 预处理后的图片（用于可视化）
+        original_images = []  # 原图（用于裁剪）
 
         for page_idx, img in enumerate(images, 1):
             logger.info(f"处理第 {page_idx}/{len(images)} 页, 原图尺寸: {img.size}")
@@ -791,28 +883,19 @@ class KZSectionToolingService:
             vision_result = self._call_vision_service(img)
 
             if vision_result['success']:
-                processed_img = vision_result['rectified_image']
-                original_img = vision_result['original_image']
+                processed_img = vision_result['rectified_image']  # 预处理后的图
+                original_img = vision_result['original_image']  # 原图
                 scale_factor = vision_result['scale_factor']
                 rectify_info = vision_result.get('rectify_info', {})
 
-                # ========== 关键：检测 padding ==========
-                # 预处理服务添加了 50 像素 padding
-                PADDING = 50
+                # 获取旋转信息
+                rotation = rectify_info.get('rotation', 0)
+                padding = rectify_info.get('padding', 50)
 
-                # 检查尺寸变化来确认是否有 padding
-                pre_size = rectify_info.get('original_size', [0, 0])  # 预缩放后，预处理前
-                post_size = rectify_info.get('processed_size', list(processed_img.size))  # 预处理后
-
-                # 如果宽高各增加了约 100，说明有 padding
-                has_padding = (
-                        abs((post_size[0] - pre_size[0]) - 100) < 10 and
-                        abs((post_size[1] - pre_size[1]) - 100) < 10
-                ) if pre_size[0] > 0 else True  # 默认假设有 padding
-
-                logger.info(f"预处理信息: pre={pre_size}, post={post_size}, has_padding={has_padding}")
+                logger.info(f"预处理信息: rotation={rotation}°, padding={padding}, scale={scale_factor}")
 
                 detections = vision_result['detections']
+
                 for i in range(len(detections.get('xyxy', []))):
                     bbox = detections['xyxy'][i]
                     conf = detections['conf'][i]
@@ -822,10 +905,10 @@ class KZSectionToolingService:
                     if conf < threshold:
                         continue
 
-                    # 检测坐标（基于 rectified_image，含 padding）
+                    # 检测坐标（基于 rectified_image，含 padding 和旋转）
                     x1, y1, x2, y2 = map(int, bbox)
 
-                    # 边界检查
+                    # 边界检查，processed_img=rectified_image
                     x1 = max(0, min(x1, processed_img.width - 1))
                     y1 = max(0, min(y1, processed_img.height - 1))
                     x2 = max(0, min(x2, processed_img.width))
@@ -834,43 +917,27 @@ class KZSectionToolingService:
                     if x2 <= x1 or y2 <= y1:
                         continue
 
-                    # ========== ✅ 正确的坐标映射 ==========
-                    if scale_factor != 1.0:
-                        # 步骤1: 减去 padding 偏移
-                        if has_padding:
-                            no_pad_x1 = x1 - PADDING
-                            no_pad_y1 = y1 - PADDING
-                            no_pad_x2 = x2 - PADDING
-                            no_pad_y2 = y2 - PADDING
-                        else:
-                            no_pad_x1, no_pad_y1, no_pad_x2, no_pad_y2 = x1, y1, x2, y2
+                    # ========== 坐标逆映射：从 rectified_image 坐标 -> 原图坐标 ==========
+                    try:
+                        original_bbox = self._map_coords_to_original(
+                            x1, y1, x2, y2,
+                            rectify_info,
+                            scale_factor,
+                            original_img
+                        )
+                        orig_x1, orig_y1, orig_x2, orig_y2 = original_bbox
 
-                        # 步骤2: 逆缩放到原图坐标
-                        orig_x1 = int(no_pad_x1 / scale_factor)
-                        orig_y1 = int(no_pad_y1 / scale_factor)
-                        orig_x2 = int(no_pad_x2 / scale_factor)
-                        orig_y2 = int(no_pad_y2 / scale_factor)
+                        # 从原图裁剪（高清）
+                        cropped_image = original_img.crop((orig_x1, orig_y1, orig_x2, orig_y2))
 
-                        # 步骤3: 边界检查
-                        orig_x1 = max(0, min(orig_x1, original_img.width - 1))
-                        orig_y1 = max(0, min(orig_y1, original_img.height - 1))
-                        orig_x2 = max(0, min(orig_x2, original_img.width))
-                        orig_y2 = max(0, min(orig_y2, original_img.height))
+                        logger.info(
+                            f"坐标映射: 检测{[x1, y1, x2, y2]} -> 原图{original_bbox} "
+                            f"(rotation={rotation}°, scale={scale_factor:.3f})"
+                        )
 
-                        # 确保有效
-                        if orig_x2 <= orig_x1 or orig_y2 <= orig_y1:
-                            logger.warning(f"映射后坐标无效: {[orig_x1, orig_y1, orig_x2, orig_y2]}")
-                            # 回退到从 rectified_image 裁剪
-                            cropped_image = processed_img.crop((x1, y1, x2, y2))
-                            original_bbox = [x1, y1, x2, y2]
-                        else:
-                            # ✅ 从原图裁剪（高清）
-                            cropped_image = original_img.crop((orig_x1, orig_y1, orig_x2, orig_y2))
-                            original_bbox = [orig_x1, orig_y1, orig_x2, orig_y2]
-
-                            logger.info(
-                                f"坐标映射: 检测{[x1, y1, x2, y2]} → 去padding{[no_pad_x1, no_pad_y1, no_pad_x2, no_pad_y2]} → 原图{original_bbox}")
-                    else:
+                    except Exception as e:
+                        logger.warning(f"坐标映射失败，回退到从 rectified_image 裁剪: {e}")
+                        # 回退：从预处理后的图裁剪
                         cropped_image = processed_img.crop((x1, y1, x2, y2))
                         original_bbox = [x1, y1, x2, y2]
 
@@ -878,30 +945,33 @@ class KZSectionToolingService:
                         "class_name": class_name,
                         "confidence": conf,
                         "page": page_idx,
-                        "bbox": [x1, y1, x2, y2],
+                        "bbox": [x1, y1, x2, y2],  # 基于 rectified_image 的坐标（用于可视化）
+                        "original_bbox": original_bbox,  # 基于原图的坐标
                         "cropped_image": cropped_image,
                         "scale_factor": scale_factor,
-                        "original_bbox": original_bbox
+                        "rotation": rotation,
                     }
                     all_detections.append(detection)
 
-                    logger.info(f"第 {page_idx} 页检测到 {class_name}, 置信度: {conf:.4f}, bbox: {[x1, y1, x2, y2]}")
+                    logger.info(f"第 {page_idx} 页检测到 {class_name}, 置信度: {conf:.4f}")
+
+                processed_images.append(processed_img)
+                original_images.append(original_img)
             else:
                 # 服务失败，使用原图
                 processed_images.append(img)
                 original_images.append(img)
                 logger.warning(f"第 {page_idx} 页视觉服务调用失败: {vision_result.get('error')}")
 
-        # 更新 images 为处理后的图片
+        # 更新 images 为预处理后的图片（用于可视化）
         images = processed_images
 
         detections = all_detections
         if not detections:
             return {"success": False, "message": "未检测到任何组件"}
 
-        # ========== 后续处理保持不变 ==========
 
-        # 1. 识别inside和outside区域
+        # 1. 识别 inside 和 outside 区域
         inside_boxes = [d['bbox'] for d in detections if d['class_name'] == 'inside']
         for det in detections:
             if det['class_name'] != 'inside':
@@ -1500,7 +1570,6 @@ class KZSectionToolingService:
             split_blocks.append(new_block)
         return split_blocks
 
-
     def _build_split_blocks_from_text(self, block, text_segments, method):
         split_blocks = []
         for seg_idx, segment_text in enumerate(text_segments, 1):
@@ -1668,7 +1737,6 @@ class KZSectionToolingService:
 
         # 3. 绘制所有检测框 (原始检测结果)
         if draw_all:
-            # 【这里逻辑是正确的，已经筛选了 page_idx】
             page_detections = [det for det in detections if det.get('page', 1) == page_idx]
             for det in page_detections:
                 cls_name = det['class_name']
@@ -1736,6 +1804,8 @@ class KZSectionToolingService:
             temp_path = os.path.join(self.config.get('output_dir', 'temp/results'), temp_filename)
             os.makedirs(os.path.dirname(temp_path), exist_ok=True)
             vis_image.save(temp_path, quality=85)
+            abs_path = os.path.abspath(temp_path)
+            logger.info(f"！！！图片绝对路径！！！: {abs_path}")
             logger.info(f"可视化图像已本地生成: {temp_path}")
             return temp_path
         except Exception as e:
@@ -1837,11 +1907,6 @@ class KZSectionToolingService:
 
     def process_detection_request(self, request):
         import sys
-
-        # 这里的 print 会输出
-        print("=" * 100, flush=True)
-        print("!!! process_detection_request 被调用 !!!", flush=True)
-        sys.stdout.flush()
 
         session_id = f"{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
         print(f"→ session_id: {session_id}", flush=True)
@@ -2294,31 +2359,63 @@ class KZSectionToolingService:
 
         saved_count = 0
 
-        # 1. 处理 context 中的表格图片
+        # 1. 处理 context 中的内容（表格图片 + 文本）
         if 'context' in downstream_data:
-            for item in downstream_data['context']:
-                if isinstance(item, dict) and item.get('type') == 'table':
-                    img = item.get('content')
-                    if isinstance(img, Image.Image):
-                        idx = item.get('idx', saved_count + 1)
-                        filename = f"context_table_idx{idx}.jpg"
-                        filepath = os.path.join(save_dir, filename)
-                        img.save(filepath, format='JPEG', quality=95)
-                        saved_count += 1
-                        logger.info(f"  ✓ 保存: {filename}, 尺寸: {img.size}")
+            context_dir = os.path.join(save_dir, 'context')
+            os.makedirs(context_dir, exist_ok=True)
 
-        # 2. 处理 outside 中的表格图片
-        if 'outside' in downstream_data:
-            for item in downstream_data['outside']:
-                if isinstance(item, dict) and item.get('type') == 'table':
-                    img = item.get('content')
-                    if isinstance(img, Image.Image):
-                        idx = item.get('idx', saved_count + 1)
-                        filename = f"outside_table_idx{idx}.jpg"
-                        filepath = os.path.join(save_dir, filename)
-                        img.save(filepath, format='JPEG', quality=95)
+            for item in downstream_data['context']:
+                if isinstance(item, dict):
+                    idx = item.get('idx', saved_count + 1)
+                    item_type = item.get('type', 'unknown')
+                    content = item.get('content')
+
+                    if item_type == 'table' and isinstance(content, Image.Image):
+                        # 保存表格图片
+                        filename = f"idx{idx:03d}_table.jpg"
+                        filepath = os.path.join(context_dir, filename)
+                        content.save(filepath, format='JPEG', quality=95)
                         saved_count += 1
-                        logger.info(f"  ✓ 保存: {filename}, 尺寸: {img.size}")
+                        logger.info(f"  ✓ 保存: context/{filename}, 尺寸: {content.size}")
+
+                    elif item_type == 'text' and isinstance(content, str):
+                        # 保存文本内容
+                        filename = f"idx{idx:03d}_text.txt"
+                        filepath = os.path.join(context_dir, filename)
+                        with open(filepath, 'w', encoding='utf-8') as f:
+                            f.write(content)
+                        saved_count += 1
+                        preview = content[:50].replace('\n', ' ') + ('...' if len(content) > 50 else '')
+                        logger.info(f"  ✓ 保存: context/{filename}, 内容: {preview}")
+
+        # 2. 处理 outside 中的内容（表格图片 + 文本）
+        if 'outside' in downstream_data:
+            outside_dir = os.path.join(save_dir, 'outside')
+            os.makedirs(outside_dir, exist_ok=True)
+
+            for item in downstream_data['outside']:
+                if isinstance(item, dict):
+                    idx = item.get('idx', saved_count + 1)
+                    item_type = item.get('type', 'unknown')
+                    content = item.get('content')
+
+                    if item_type == 'table' and isinstance(content, Image.Image):
+                        # 保存表格图片
+                        filename = f"idx{idx:03d}_table.jpg"
+                        filepath = os.path.join(outside_dir, filename)
+                        content.save(filepath, format='JPEG', quality=95)
+                        saved_count += 1
+                        logger.info(f"  ✓ 保存: outside/{filename}, 尺寸: {content.size}")
+
+                    elif item_type == 'text' and isinstance(content, str):
+                        # 保存文本内容
+                        filename = f"idx{idx:03d}_text.txt"
+                        filepath = os.path.join(outside_dir, filename)
+                        with open(filepath, 'w', encoding='utf-8') as f:
+                            f.write(content)
+                        saved_count += 1
+                        preview = content[:50].replace('\n', ' ') + ('...' if len(content) > 50 else '')
+                        logger.info(f"  ✓ 保存: outside/{filename}, 内容: {preview}")
 
         # 3. 处理其他类别的图片
         other_categories = [
@@ -2328,13 +2425,16 @@ class KZSectionToolingService:
 
         for category in other_categories:
             if category in downstream_data and downstream_data[category]:
+                category_dir = os.path.join(save_dir, category)
+                os.makedirs(category_dir, exist_ok=True)
+
                 for idx, img in enumerate(downstream_data[category], 1):
                     if isinstance(img, Image.Image):
-                        filename = f"{category}_{idx}.jpg"
-                        filepath = os.path.join(save_dir, filename)
+                        filename = f"{idx:03d}.jpg"
+                        filepath = os.path.join(category_dir, filename)
                         img.save(filepath, format='JPEG', quality=95)
                         saved_count += 1
-                        logger.info(f"  ✓ 保存: {filename}, 尺寸: {img.size}")
+                        logger.info(f"  ✓ 保存: {category}/{filename}, 尺寸: {img.size}")
 
         # 4. 处理控制点表格
         if 'control_table' in downstream_data:
@@ -2346,5 +2446,37 @@ class KZSectionToolingService:
                 saved_count += 1
                 logger.info(f"  ✓ 保存: {filename}, 尺寸: {img.size}")
 
-        logger.info(f"========== 共保存 {saved_count} 张图片 ==========")
+        # 5. 保存汇总信息
+        summary_path = os.path.join(save_dir, '_summary.txt')
+        with open(summary_path, 'w', encoding='utf-8') as f:
+            f.write(f"Session ID: {session_id}\n")
+            f.write(f"保存时间: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+            f.write(f"总计保存: {saved_count} 个文件\n")
+            f.write("\n========== 各类别统计 ==========\n")
+
+            # context 统计
+            if 'context' in downstream_data:
+                text_count = sum(1 for item in downstream_data['context']
+                                 if isinstance(item, dict) and item.get('type') == 'text')
+                table_count = sum(1 for item in downstream_data['context']
+                                  if isinstance(item, dict) and item.get('type') == 'table')
+                f.write(f"context: {len(downstream_data['context'])} 项 (text={text_count}, table={table_count})\n")
+
+            # outside 统计
+            if 'outside' in downstream_data:
+                text_count = sum(1 for item in downstream_data['outside']
+                                 if isinstance(item, dict) and item.get('type') == 'text')
+                table_count = sum(1 for item in downstream_data['outside']
+                                  if isinstance(item, dict) and item.get('type') == 'table')
+                f.write(f"outside: {len(downstream_data['outside'])} 项 (text={text_count}, table={table_count})\n")
+
+            # 其他类别统计
+            for category in other_categories:
+                if category in downstream_data and downstream_data[category]:
+                    f.write(f"{category}: {len(downstream_data[category])} 张图片\n")
+
+            if 'control_table' in downstream_data and downstream_data['control_table']:
+                f.write(f"control_table: 1 张图片\n")
+
+        logger.info(f"========== 共保存 {saved_count} 个文件 ==========")
         return save_dir, saved_count

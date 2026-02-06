@@ -64,7 +64,7 @@ def test_recognition(dmc_id, bucket='PLM'):
     print(f"  Bucket: {bucket}")
 
     response = requests.post(
-        'http://127.0.0.1:5000/isv/v1/recognition/drawing',
+        'http://127.0.0.1:8087/isv/v1/recognition/drawing',
         headers={'Content-Type': 'application/json'},
         json={
             'dmc_id': dmc_id,
@@ -95,7 +95,7 @@ if __name__ == "__main__":
     # 配置
     image_path = "10-客户图纸测试-10.pdf"
 
-    bucket = 'KSC'  # ← 改这里！从PLM改为KSC
+    bucket = 'KSC'
 
     # 检查文件是否存在
     if not os.path.exists(image_path):
@@ -113,7 +113,7 @@ if __name__ == "__main__":
         print("\n" + "=" * 50)
         print("你也可以用以下curl命令手动测试:")
         print(f"""
-curl --location 'http://127.0.0.1:5000/isv/v1/recognition/drawing' \\
+curl --location 'http://127.0.0.1:8087/isv/v1/recognition/drawing' \\
 --header 'Content-Type: application/json' \\
 --data '{{
     "dmc_id": "{dmc_id}",
