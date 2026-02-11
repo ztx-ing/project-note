@@ -137,8 +137,8 @@ rabbitmq_kai_upload_document_routing_key = 'rabbitmq_kai_upload_document_routing
 
 
 cloud_intervl_1_5_model_ip = os.getenv('cloud_intervl_1_5_model_ip')
-# kz_vl_model_ip = os.getenv("kz_vl_model", "http://123.58.249.102:58003/v1")
-kz_vl_model_ip = os.getenv("kz_vl_model", "http://222.190.136.170:18004/digispace2/v1")
+kz_vl_model_ip = os.getenv("kz_vl_model", "http://123.58.249.102:58003/v1")
+
 # 凯众接口开发环境变量
 kz_folder_name = os.getenv('kz_folder_name', "/kai_wis_ai_backend/app/api/tools/kz_tech_pdfparse/input")
 kz_batch_switch = os.getenv("kz_batch_switch", False)
