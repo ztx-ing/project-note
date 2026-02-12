@@ -12,6 +12,7 @@ iam_app_token = os.getenv('iam_app_token', app_token)  # 如果没有设置iam_a
 app_secret = os.getenv('app_secret')
 api_key = os.getenv('api_key')
 mineru_key = os.getenv('mineru_key')
+mineru_server_url = os.getenv('mineru_server_url', 'http://127.0.0.1:30000')
 kai_api_key = "f1eOEqEZjlXlKetI63CHPqaAAWMqjkRX51wGqyogmIPTtkyPcpixds8U0kTpyIcUUklLsVNrcQS0X0rARFhW0Z9vm570HY1G8iQCHElhUcxE0MMDhPn4B4Mwshj9X7F5SCbD4WiwgeuG9LzUEdpVcz4CBpMAkdkEzqxAl8bqVkCwu0ZhAnxe69inoW5z+soHYch5IFUQ+W7UgRL/1Zkm4Q=="
 
 
