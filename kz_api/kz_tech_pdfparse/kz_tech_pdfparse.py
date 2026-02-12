@@ -16,7 +16,7 @@ from util.log_setting.log_setting import setup_logging
 from config import (
     kz_parse_url as PARSE_URL,
     kz_img_temp_path as img_temp_path,
-    mineru_key,
+    mineru_key,mineru_server_url
 )
 
 logger = setup_logging()
@@ -50,7 +50,9 @@ def upload_pdf_file(pdf_path: str, output_dir: str, retry=3):
             # 表单参数配置（新增output_dir）
             data = {
                 "output_dir": output_dir,  # 传递输出路径
-                "backend": "vlm-vllm-async-engine",
+                # "backend": "vlm-vllm-async-engine",
+                "backend": "vlm-http-client",
+                "server_url": mineru_server_url,
                 "parse_method": "auto",
                 "formula_enable": "False",
                 "table_enable": "True",
