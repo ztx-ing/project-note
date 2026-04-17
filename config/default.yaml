@@ -1,0 +1,82 @@
+# KZ VLLM Test & Eval Framework 配置文件
+# ===========================================
+
+# GPU配置
+gpu:
+  ids: [0]
+  tensor_parallel_size: 1 # 多少卡开多少
+  memory_utilization: 0.9
+
+# 模型配置
+models:
+  qwen3-8B-thinking:
+    path: /data/AIshare/llm-ops/SFT_base_model/qwv8
+    lora_path: /data/AIshare/llm-ops/SFT_base_model/qwv8/saves_lora_v1_3_prompts
+    max_model_len: 20000
+    gpu_memory_utilization: 0.9
+  
+  qwen3-8B-instruct:
+    path: /data/AIshare/llm-ops/SFT_base_model/qwv3-8
+    lora_path: /home/yipu/cg/QW3_5-27/saves_lora_260416-8b-v4/checkpoint-20
+    max_model_len: 8192
+    gpu_memory_utilization: 0.9
+  
+  qwen3-32B-thinking:
+    path: /data/AIshare/llm-ops/SFT_base_model/qwv32
+    lora_path: /data/AIshare/llm-ops/SFT_base_model/qwv32/saves_lora_v2_3_prompts
+    max_model_len: 20000
+    gpu_memory_utilization: 0.9
+  
+  qwen3.5-27B:
+    path: /data/AIshare/llm-ops/SFT_base_model/qw3_5-27
+    lora_path: /home/yipu/cg/model_training/MaoQing/saves_lora_V3_2.15_zmq
+    max_model_len: 8192
+    gpu_memory_utilization: 0.9
+
+# 当前使用的模型
+current_model: qwen3-8B-instruct
+
+# 是否使用LoRA
+use_lora: false
+
+# 推理参数
+inference:
+  temperature: 0.2
+  top_p: 0.9
+  max_tokens: 2048
+  enable_thinking: false
+
+# 数据集配置 (build_dataset.py 使用)
+# raw -> processed
+dataset:
+  input_xlsx: /home/yipu/shizhan/workspace/carthane/project/KZ_vllm_test&eval_ready2pro/data/raw/raw_xlsx/客户图纸-分图JSON.xlsx
+  output_dir: /home/yipu/shizhan/workspace/carthane/project/KZ_vllm_test&eval_ready2pro/data/processed/raw_xlsx/dataset
+  image_dir: /home/yipu/shizhan/workspace/carthane/project/KZ_vllm_test&eval_ready2pro/data/processed/raw_xlsx/images
+  prompt_dir: /home/yipu/shizhan/workspace/carthane/project/KZ_vllm_test&eval_ready2pro/prompts/example_prompts
+  sample_rate: 50 # 采样率 多少个里面选一个进行推理
+  target_types:
+    - 产品-横剖图
+    - 产品-竖剖图
+    - 产品-控制点
+    - 产品-工装图
+    - 产品-刻字信息
+
+# 输出配置 (run_inference.py 使用)
+# 输出目录格式: outputs/{timestamp}_{model_name}_{prompt_folder_name}/
+output:
+  base_dir: /home/yipu/shizhan/workspace/carthane/project/KZ_vllm_test&eval_ready2pro/outputs
+  metrics:
+    - field_match
+    - json_parse
+  generate_report: true
+
+# 日志配置
+logging:
+  level: INFO
+  log_dir: /home/yipu/shizhan/workspace/carthane/project/KZ_vllm_test&eval_ready2pro/logs
+  console_output: true
+
+# 断点续推
+checkpoint:
+  enabled: true
+  save_interval: 10
